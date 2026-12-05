@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>AddyIME.App</AssemblyName>
+    <RootNamespace>AddyIME.App</RootNamespace>
+    <ApplicationIcon>..\..\assets\addy_icon.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>Addy IME</Product>
+    <Description>Addy IME Quick Word Add and Settings Application (v1.0.0)</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="..\..\assets\addy_logo.png" Link="Assets\addy_logo.png" />
+    <Resource Include="..\..\assets\addy_logo_dark.png" Link="Assets\addy_logo_dark.png" />
+    <Resource Include="..\..\assets\addy_icon.png" Link="Assets\addy_icon.png" />
+  </ItemGroup>
+
+</Project>

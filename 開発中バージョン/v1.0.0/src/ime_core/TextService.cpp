@@ -1,0 +1,991 @@
+#include "TextService.h"
+#include <algorithm>
+
+class AddyEditSession : public ITfEditSession {
+public:
+    AddyEditSession(AddyTextService* pService, ITfContext* pContext, EditAction action)
+        : _cRef(1), _pService(pService), _pContext(pContext), _action(action) {
+        _pService->AddRef();
+        _pContext->AddRef();
+    }
+
+    ~AddyEditSession() {
+        _pService->Release();
+        _pContext->Release();
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppvObj) override {
+        if (!ppvObj) return E_INVALIDARG;
+        *ppvObj = nullptr;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfEditSession)) {
+            *ppvObj = static_cast<ITfEditSession*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&_cRef); }
+    STDMETHODIMP_(ULONG) Release() override {
+        LONG c = InterlockedDecrement(&_cRef);
+        if (c == 0) delete this;
+        return c;
+    }
+
+    STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+        switch (_action) {
+        case EditAction::UpdateComposition: return _pService->DoUpdateComposition(ec, _pContext);
+        case EditAction::CommitComposition: return _pService->DoCommitComposition(ec, _pContext);
+        case EditAction::CancelComposition: return _pService->DoCancelComposition(ec, _pContext);
+        default: return S_OK;
+        }
+    }
+
+private:
+    LONG _cRef;
+    AddyTextService* _pService;
+    ITfContext* _pContext;
+    EditAction _action;
+};
+
+AddyTextService::AddyTextService() {
+    InterlockedIncrement(&g_cDllRef);
+}
+
+AddyTextService::~AddyTextService() {
+    SetLastContext(nullptr);
+    _candWin.Destroy();
+    if (_pComposition) { _pComposition->Release(); _pComposition = nullptr; }
+    InterlockedDecrement(&g_cDllRef);
+}
+
+void AddyTextService::SetLastContext(ITfContext* pic) {
+    if (_pLastContext == pic) return;
+    if (_pLastContext) _pLastContext->Release();
+    _pLastContext = pic;
+    if (_pLastContext) _pLastContext->AddRef();
+}
+
+STDMETHODIMP AddyTextService::QueryInterface(REFIID riid, void** ppvObj) {
+    if (!ppvObj) return E_INVALIDARG;
+    *ppvObj = nullptr;
+
+    if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfTextInputProcessor)) {
+        *ppvObj = static_cast<ITfTextInputProcessor*>(this);
+    } else if (IsEqualIID(riid, ADDY_IID_ITfTextInputProcessorEx)) {
+        *ppvObj = static_cast<IAddyTfTextInputProcessorEx*>(this);
+    } else if (IsEqualIID(riid, IID_ITfThreadMgrEventSink)) {
+        *ppvObj = static_cast<ITfThreadMgrEventSink*>(this);
+    } else if (IsEqualIID(riid, IID_ITfKeyEventSink)) {
+        *ppvObj = static_cast<ITfKeyEventSink*>(this);
+    } else if (IsEqualIID(riid, IID_ITfCompositionSink)) {
+        *ppvObj = static_cast<ITfCompositionSink*>(this);
+    }
+
+    if (*ppvObj) { AddRef(); return S_OK; }
+    return E_NOINTERFACE;
+}
+
+STDMETHODIMP_(ULONG) AddyTextService::AddRef() { return InterlockedIncrement(&_cRef); }
+STDMETHODIMP_(ULONG) AddyTextService::Release() {
+    LONG c = InterlockedDecrement(&_cRef);
+    if (c == 0) delete this;
+    return c;
+}
+
+STDMETHODIMP AddyTextService::Activate(ITfThreadMgr* ptim, TfClientId tid) {
+    return ActivateEx(ptim, tid, 0);
+}
+
+STDMETHODIMP AddyTextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD) {
+    _pThreadMgr = ptim;
+    if (_pThreadMgr) _pThreadMgr->AddRef();
+    _tfClientId = tid;
+
+    ITfSource* pSource = nullptr;
+    if (SUCCEEDED(_pThreadMgr->QueryInterface(IID_ITfSource, (void**)&pSource)) && pSource) {
+        pSource->AdviseSink(IID_ITfThreadMgrEventSink, static_cast<ITfThreadMgrEventSink*>(this), &_dwThreadMgrEventSinkCookie);
+        pSource->Release();
+    }
+
+    ITfKeystrokeMgr* pKeystrokeMgr = nullptr;
+    if (SUCCEEDED(_pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void**)&pKeystrokeMgr)) && pKeystrokeMgr) {
+        pKeystrokeMgr->AdviseKeyEventSink(_tfClientId, static_cast<ITfKeyEventSink*>(this), TRUE);
+        pKeystrokeMgr->Release();
+    }
+
+    _candWin.Create(g_hInst);
+    _candWin.SetTimerCallback([this]() { this->OnAutoConvertTimer(); });
+    _candWin.SetClickCallback([this](int idx) { this->OnCandidateClicked(idx); });
+    _candWin.SetWheelCallback([this](int step) { this->OnCandidateWheeled(step); });
+    _settingsMgr.ReloadIfChanged();
+    _dict.EnsureLoaded(g_hInst);
+
+    // Register Windows 10/11 Taskbar IME Tray Icon (GUID_LBI_INPUTMODE)
+    ITfLangBarItemMgr* pLangBarMgr = nullptr;
+    if (SUCCEEDED(_pThreadMgr->QueryInterface(IID_ITfLangBarItemMgr, (void**)&pLangBarMgr)) && pLangBarMgr) {
+        _pLangBarBtn = new AddyLangBarButton(
+            [this]() { this->ToggleJapaneseMode(); },
+            []() { SettingsManager::LaunchSettings(g_hInst); });
+        _pLangBarBtn->SetJapaneseMode(_isJapaneseMode);
+        if (FAILED(pLangBarMgr->AddItem(_pLangBarBtn))) {
+            _pLangBarBtn->Release();
+            _pLangBarBtn = nullptr;
+        }
+        pLangBarMgr->Release();
+    }
+    return S_OK;
+}
+
+void AddyTextService::ToggleJapaneseMode() {
+    if (_isJapaneseMode && IsComposing() && _pLastContext) {
+        RequestEdit(_pLastContext, EditAction::CommitComposition);
+    }
+    _isJapaneseMode = !_isJapaneseMode;
+    _lastDirectWasDigit = false;
+    if (_pLangBarBtn) {
+        _pLangBarBtn->SetJapaneseMode(_isJapaneseMode);
+    }
+}
+
+STDMETHODIMP AddyTextService::Deactivate() {
+    _candWin.StopAutoConvertTimer();
+    _candWin.Hide();
+    _candWin.Destroy();
+    SetLastContext(nullptr);
+
+    if (_pComposition) { _pComposition->Release(); _pComposition = nullptr; }
+
+    if (_pThreadMgr) {
+        if (_pLangBarBtn) {
+            ITfLangBarItemMgr* pLangBarMgr = nullptr;
+            if (SUCCEEDED(_pThreadMgr->QueryInterface(IID_ITfLangBarItemMgr, (void**)&pLangBarMgr)) && pLangBarMgr) {
+                pLangBarMgr->RemoveItem(_pLangBarBtn);
+                pLangBarMgr->Release();
+            }
+            _pLangBarBtn->Release();
+            _pLangBarBtn = nullptr;
+        }
+        ITfKeystrokeMgr* pKeystrokeMgr = nullptr;
+        if (SUCCEEDED(_pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void**)&pKeystrokeMgr)) && pKeystrokeMgr) {
+            pKeystrokeMgr->UnadviseKeyEventSink(_tfClientId);
+            pKeystrokeMgr->Release();
+        }
+        if (_dwThreadMgrEventSinkCookie != TF_INVALID_COOKIE) {
+            ITfSource* pSource = nullptr;
+            if (SUCCEEDED(_pThreadMgr->QueryInterface(IID_ITfSource, (void**)&pSource)) && pSource) {
+                pSource->UnadviseSink(_dwThreadMgrEventSinkCookie);
+                pSource->Release();
+            }
+            _dwThreadMgrEventSinkCookie = TF_INVALID_COOKIE;
+        }
+        _pThreadMgr->Release();
+        _pThreadMgr = nullptr;
+    }
+
+    _tfClientId = TF_CLIENTID_NULL;
+    _dict.ReleaseMsIme();
+    ResetState();
+    return S_OK;
+}
+
+STDMETHODIMP AddyTextService::OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) {
+    _candWin.StopAutoConvertTimer();
+    _candWin.Hide();
+    SetLastContext(nullptr);
+    _lastDirectWasDigit = false;
+    return S_OK;
+}
+
+STDMETHODIMP AddyTextService::OnCompositionTerminated(TfEditCookie, ITfComposition*) {
+    _candWin.StopAutoConvertTimer();
+    if (_pComposition) { _pComposition->Release(); _pComposition = nullptr; }
+    _candWin.Hide();
+    ResetState();
+    return S_OK;
+}
+
+void AddyTextService::ResetState() {
+    _candWin.StopAutoConvertTimer();
+    _isAutoPreview = false;
+    _isClauseMode = false;
+    _rawAscii.clear();
+    _readingKana.clear();
+    _romajiBuf.clear();
+    _streamingDisplay.clear();
+    _candidates.clear();
+    _selectedCand = 0;
+    _clauses.clear();
+    _focusedClause = 0;
+}
+
+std::wstring AddyTextService::CurrentCompositionText() const {
+    if (_isClauseMode && !_clauses.empty()) {
+        std::wstring out;
+        for (const auto& cl : _clauses) {
+            out += cl.CurrentText();
+        }
+        return out;
+    }
+    if (_isAutoPreview && _selectedCand >= 0 && _selectedCand < (int)_candidates.size()) {
+        return _candidates[_selectedCand].text;
+    }
+    if (!_streamingDisplay.empty()) {
+        return _streamingDisplay;
+    }
+    return _readingKana + _romajiBuf;
+}
+
+bool AddyTextService::IsToggleKey(WPARAM wParam) const {
+    if (wParam == 0xF3 || wParam == 0xF4 || wParam == VK_KANJI) return true;
+    bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    if (alt && wParam == VK_OEM_3) return true;
+    return false;
+}
+
+bool AddyTextService::IsPrintableInputKey(WPARAM wParam, wchar_t& outChar) const {
+    bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+    if (wParam >= 'A' && wParam <= 'Z') {
+        outChar = (wchar_t)(shift ? wParam : (wParam - 'A' + 'a'));
+        return true;
+    }
+    // Digits are ALWAYS half-width!
+    // When composing (and not picking 1-9 candidate in clause mode), absorb half-width digit into composition
+    // (supports versions like v1.0.0, decimals like 3.14, zipcodes like 1000001).
+    // When NOT composing, let digit keys pass straight through to the app as half-width digits!
+    bool isClauseCandDigit = false;
+    if (_isClauseMode && !shift && wParam >= '1' && wParam <= '9') {
+        int idx = (int)(wParam - '1');
+        if (_focusedClause >= 0 && _focusedClause < (int)_clauses.size() &&
+            idx < (int)_clauses[_focusedClause].candidates.size()) {
+            isClauseCandDigit = true;
+        }
+    }
+    if (IsComposing() && !isClauseCandDigit) {
+        if (!shift && wParam >= '0' && wParam <= '9') {
+            outChar = (wchar_t)wParam;
+            return true;
+        }
+        if (wParam >= VK_NUMPAD0 && wParam <= VK_NUMPAD9) {
+            outChar = (wchar_t)(L'0' + (wParam - VK_NUMPAD0));
+            return true;
+        }
+        if (shift && wParam == VK_OEM_MINUS) {
+            outChar = L'_';
+            return true;
+        }
+    }
+    if (!shift) {
+        // Right after a direct half-width digit (e.g. typing "1.0.0", "3.14", "1,000", "2026-12-05"),
+        // let '.', ',', '-' pass straight through as half-width ASCII!
+        if (!IsComposing() && _lastDirectWasDigit &&
+            (wParam == VK_OEM_PERIOD || wParam == VK_OEM_COMMA || wParam == VK_OEM_MINUS)) {
+            return false;
+        }
+        switch (wParam) {
+        case VK_OEM_MINUS: outChar = L'-'; return true;
+        case VK_OEM_PERIOD: outChar = L'.'; return true;
+        case VK_OEM_COMMA: outChar = L','; return true;
+        case VK_OEM_4: outChar = L'['; return true;
+        case VK_OEM_6: outChar = L']'; return true;
+        case VK_OEM_2: outChar = L'/'; return true;
+        case VK_OEM_1: outChar = L';'; return true;
+        }
+    } else {
+        if (wParam == '1') { outChar = L'!'; return true; }
+        if (wParam == VK_OEM_2) { outChar = L'?'; return true; }
+    }
+    return false;
+}
+
+void AddyTextService::ScheduleAutoConvert(ITfContext* pic) {
+    const auto& cfg = _settingsMgr.Get();
+    _candWin.StopAutoConvertTimer();
+    _isAutoPreview = false;
+    _candidates.clear();
+    _selectedCand = 0;
+    _streamingDisplay.clear();
+
+    if (!cfg.autoConvert) return;
+
+    // Real-time streaming conversion of completed past words while still typing!
+    if (!(cfg.autoEnglishMix && _dict.IsLikelyEnglish(_rawAscii))) {
+        std::wstring streamed;
+        if (_dict.ConvertStreamingPastWords(_readingKana, _romajiBuf, cfg.useMsImeFallback, streamed)) {
+            _streamingDisplay = streamed;
+        }
+    }
+
+    SetLastContext(pic);
+    if (cfg.autoConvertDelayMs <= 0) {
+        RunAutoConvertNow();
+    } else {
+        // After user pauses for autoConvertDelayMs, also convert the active trailing word & show candidates
+        _candWin.StartAutoConvertTimer((UINT)cfg.autoConvertDelayMs);
+    }
+}
+
+void AddyTextService::RunAutoConvertNow() {
+    const auto& cfg = _settingsMgr.Get();
+    if (!cfg.autoConvert || _isClauseMode) return;
+
+    bool isEn = cfg.autoEnglishMix && _dict.IsLikelyEnglish(_rawAscii);
+    bool hasUser = _dict.HasUserWord(_readingKana, _rawAscii);
+
+    if (isEn || hasUser || (_romajiBuf.empty() && _readingKana.size() >= 2) || (cfg.autoCorrectTypo && _rawAscii.size() >= 4)) {
+        std::wstring queryReading = _readingKana;
+        if (!_romajiBuf.empty() && _romajiBuf == L"n" && !isEn) {
+            queryReading += L"ん";
+        } else if (!_romajiBuf.empty() && !isEn) {
+            queryReading += _romajiBuf;
+        }
+        _candidates = _dict.Convert(queryReading, _rawAscii, cfg.useMsImeFallback, cfg.autoEnglishMix, cfg.maxCandidates, cfg.autoCorrectTypo, cfg.enableLearning);
+        _selectedCand = 0;
+        _isAutoPreview = !_candidates.empty();
+    } else {
+        _isAutoPreview = false;
+        _candidates.clear();
+        _selectedCand = 0;
+    }
+}
+
+void AddyTextService::OnAutoConvertTimer() {
+    if (!IsComposing() || _isClauseMode || !_pLastContext) return;
+    RunAutoConvertNow();
+    if (_isAutoPreview) {
+        RequestEdit(_pLastContext, EditAction::UpdateComposition);
+    }
+}
+
+void AddyTextService::OnCandidateClicked(int index) {
+    if (!_pLastContext || !HasActiveCandidates()) return;
+    _candWin.StopAutoConvertTimer();
+    if (_isClauseMode && _focusedClause >= 0 && _focusedClause < (int)_clauses.size()) {
+        auto& seg = _clauses[_focusedClause];
+        if (index >= 0 && index < (int)seg.candidates.size()) {
+            seg.selected = index;
+            if (_focusedClause + 1 < (int)_clauses.size()) {
+                _focusedClause++;
+                RequestEdit(_pLastContext, EditAction::UpdateComposition);
+            } else {
+                RequestEdit(_pLastContext, EditAction::CommitComposition);
+            }
+        }
+    } else if (_isAutoPreview && index >= 0 && index < (int)_candidates.size()) {
+        _selectedCand = index;
+        RequestEdit(_pLastContext, EditAction::CommitComposition);
+    }
+}
+
+void AddyTextService::OnCandidateWheeled(int step) {
+    if (!_pLastContext || !HasActiveCandidates()) return;
+    if (_isClauseMode && _focusedClause >= 0 && _focusedClause < (int)_clauses.size()) {
+        auto& seg = _clauses[_focusedClause];
+        if (!seg.candidates.empty()) {
+            int n = (int)seg.candidates.size();
+            seg.selected = (seg.selected + step + n) % n;
+            RequestEdit(_pLastContext, EditAction::UpdateComposition);
+        }
+    } else if (_isAutoPreview && !_candidates.empty()) {
+        int n = (int)_candidates.size();
+        _selectedCand = (_selectedCand + step + n) % n;
+        RequestEdit(_pLastContext, EditAction::UpdateComposition);
+    }
+}
+
+void AddyTextService::RebuildClauseCandidates(ClauseSegment& seg) {
+    const auto& cfg = _settingsMgr.Get();
+    seg.candidates = _dict.Convert(seg.reading, seg.reading, cfg.useMsImeFallback, false, cfg.maxCandidates, cfg.autoCorrectTypo, cfg.enableLearning);
+    seg.selected = 0;
+}
+
+void AddyTextService::StartClauseConversion(ITfContext* pic) {
+    _candWin.StopAutoConvertTimer();
+    _romaji.FlushPendingN(_romajiBuf, _readingKana);
+    if (_readingKana.empty() && _rawAscii.empty()) return;
+
+    const auto& cfg = _settingsMgr.Get();
+    _clauses.clear();
+    _focusedClause = 0;
+    _isAutoPreview = false;
+    _candidates.clear();
+
+    // Check if entire input is a mixed EN/JP or standalone English token first
+    SetLastContext(pic);
+    if (cfg.autoEnglishMix && (_dict.IsLikelyEnglish(_rawAscii) || _dict.HasUserWord(_readingKana, _rawAscii))) {
+        ClauseSegment single;
+        single.reading = _readingKana.empty() ? _rawAscii : _readingKana;
+        single.candidates = _dict.Convert(_readingKana, _rawAscii, cfg.useMsImeFallback, cfg.autoEnglishMix, cfg.maxCandidates, cfg.autoCorrectTypo, cfg.enableLearning);
+        single.selected = 0;
+        _clauses.push_back(std::move(single));
+        _isClauseMode = true;
+        RequestEdit(pic, EditAction::UpdateComposition);
+        return;
+    }
+
+    // Split sentence into individual word/clause segments!
+    auto segReadings = _dict.SegmentIntoClauses(_readingKana, cfg.useMsImeFallback);
+    for (const auto& sr : segReadings) {
+        ClauseSegment seg;
+        seg.reading = sr;
+        RebuildClauseCandidates(seg);
+        _clauses.push_back(std::move(seg));
+    }
+
+    _isClauseMode = !_clauses.empty();
+    RequestEdit(pic, EditAction::UpdateComposition);
+}
+
+void AddyTextService::ResizeFocusedClause(ITfContext* pic, int delta) {
+    if (!_isClauseMode || _clauses.empty()) return;
+    if (_focusedClause < 0 || _focusedClause >= (int)_clauses.size()) return;
+
+    if (delta < 0) {
+        // Shrink focused clause by 1 char, moving trailing char to next clause (creating one if needed)
+        auto& cur = _clauses[_focusedClause];
+        if (cur.reading.size() <= 1) return;
+        wchar_t moved = cur.reading.back();
+        cur.reading.pop_back();
+        RebuildClauseCandidates(cur);
+
+        if (_focusedClause + 1 < (int)_clauses.size()) {
+            _clauses[_focusedClause + 1].reading.insert(_clauses[_focusedClause + 1].reading.begin(), moved);
+            RebuildClauseCandidates(_clauses[_focusedClause + 1]);
+        } else {
+            ClauseSegment nextSeg;
+            nextSeg.reading = std::wstring(1, moved);
+            RebuildClauseCandidates(nextSeg);
+            _clauses.push_back(std::move(nextSeg));
+        }
+    } else if (delta > 0) {
+        // Expand focused clause by 1 char from next clause
+        if (_focusedClause + 1 >= (int)_clauses.size()) return;
+        auto& cur = _clauses[_focusedClause];
+        auto& nxt = _clauses[_focusedClause + 1];
+        if (nxt.reading.empty()) return;
+        wchar_t moved = nxt.reading.front();
+        nxt.reading.erase(nxt.reading.begin());
+        cur.reading.push_back(moved);
+        RebuildClauseCandidates(cur);
+
+        if (nxt.reading.empty()) {
+            _clauses.erase(_clauses.begin() + _focusedClause + 1);
+        } else {
+            RebuildClauseCandidates(nxt);
+        }
+    }
+
+    RequestEdit(pic, EditAction::UpdateComposition);
+}
+
+STDMETHODIMP AddyTextService::OnTestKeyDown(ITfContext*, WPARAM wParam, LPARAM, BOOL* pfEaten) {
+    if (!pfEaten) return E_INVALIDARG;
+    *pfEaten = FALSE;
+
+    const auto& cfg = _settingsMgr.Get();
+    if (cfg.quickAddShortcut.Matches(wParam) || cfg.settingsShortcut.Matches(wParam)) {
+        *pfEaten = TRUE;
+        return S_OK;
+    }
+
+    if (IsToggleKey(wParam)) {
+        *pfEaten = TRUE;
+        return S_OK;
+    }
+
+    if (!_isJapaneseMode) return S_OK;
+
+    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    if (ctrl || alt) return S_OK;
+
+    if (IsComposing()) {
+        if (wParam == VK_SPACE || wParam == VK_RETURN || wParam == VK_ESCAPE ||
+            wParam == VK_BACK || wParam == VK_UP || wParam == VK_DOWN ||
+            wParam == VK_TAB || wParam == VK_F6 || wParam == VK_F7 || wParam == VK_F10) {
+            *pfEaten = TRUE;
+            return S_OK;
+        }
+        if (_isClauseMode && (wParam == VK_LEFT || wParam == VK_RIGHT)) {
+            *pfEaten = TRUE;
+            return S_OK;
+        }
+        if (_isClauseMode && wParam >= '1' && wParam <= '9') {
+            int idx = (int)(wParam - '1');
+            if (_focusedClause >= 0 && _focusedClause < (int)_clauses.size() &&
+                idx < (int)_clauses[_focusedClause].candidates.size()) {
+                *pfEaten = TRUE;
+                return S_OK;
+            }
+        }
+    }
+
+    wchar_t ch = 0;
+    if (IsPrintableInputKey(wParam, ch)) {
+        *pfEaten = TRUE;
+        return S_OK;
+    }
+
+    // Track direct half-width digits in OnTestKeyDown (since OnKeyDown is not called when *pfEaten == FALSE!)
+    if (!IsComposing()) {
+        bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        if ((!shift && wParam >= '0' && wParam <= '9') || (wParam >= VK_NUMPAD0 && wParam <= VK_NUMPAD9)) {
+            _lastDirectWasDigit = true;
+        } else if (wParam != VK_SHIFT && wParam != VK_LSHIFT && wParam != VK_RSHIFT) {
+            _lastDirectWasDigit = false;
+        }
+    }
+
+    return S_OK;
+}
+
+STDMETHODIMP AddyTextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM, BOOL* pfEaten) {
+    if (!pfEaten) return E_INVALIDARG;
+    *pfEaten = FALSE;
+
+    const auto& cfg = _settingsMgr.Get();
+
+    // 1. Quick-Add Word Shortcut (passes reading, surface, AND input key!)
+    if (cfg.quickAddShortcut.Matches(wParam)) {
+        *pfEaten = TRUE;
+        _candWin.StopAutoConvertTimer();
+        std::wstring readingToPass;
+        std::wstring surfaceToPass;
+        std::wstring keyToPass;
+
+        if (_isClauseMode && _focusedClause >= 0 && _focusedClause < (int)_clauses.size()) {
+            readingToPass = _clauses[_focusedClause].reading;
+            surfaceToPass = _clauses[_focusedClause].CurrentText();
+            keyToPass = (_clauses.size() == 1) ? _rawAscii : L"";
+        } else if (IsComposing()) {
+            _romaji.FlushPendingN(_romajiBuf, _readingKana);
+            readingToPass = _readingKana.empty() ? _rawAscii : _readingKana;
+            surfaceToPass = CurrentCompositionText();
+            keyToPass = _rawAscii;
+        } else if (cfg.rememberLastCommitted && (!_lastCommittedReading.empty() || !_lastCommittedKey.empty())) {
+            readingToPass = _lastCommittedReading;
+            surfaceToPass = _lastCommittedSurface;
+            keyToPass = _lastCommittedKey;
+        }
+
+        SettingsManager::LaunchQuickAdd(g_hInst, readingToPass, surfaceToPass, keyToPass);
+        return S_OK;
+    }
+
+    // 2. IME Settings Shortcut
+    if (cfg.settingsShortcut.Matches(wParam)) {
+        *pfEaten = TRUE;
+        SettingsManager::LaunchSettings(g_hInst);
+        return S_OK;
+    }
+
+    // 3. Toggle Japanese / Direct input
+    if (IsToggleKey(wParam)) {
+        *pfEaten = TRUE;
+        SetLastContext(pic);
+        ToggleJapaneseMode();
+        return S_OK;
+    }
+
+    if (!_isJapaneseMode) return S_OK;
+
+    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    if (ctrl || alt) return S_OK;
+
+    // 4. Keys during composition
+    if (IsComposing()) {
+        if (wParam == VK_ESCAPE) {
+            *pfEaten = TRUE;
+            _candWin.StopAutoConvertTimer();
+            if (_isClauseMode || _isAutoPreview) {
+                _isClauseMode = false;
+                _isAutoPreview = false;
+                _clauses.clear();
+                _candidates.clear();
+                _selectedCand = 0;
+                _candWin.Hide();
+                RequestEdit(pic, EditAction::UpdateComposition);
+            } else {
+                RequestEdit(pic, EditAction::CancelComposition);
+            }
+            return S_OK;
+        }
+
+        if (wParam == VK_RETURN) {
+            *pfEaten = TRUE;
+            _candWin.StopAutoConvertTimer();
+            if (!HasActiveCandidates()) {
+                _romaji.FlushPendingN(_romajiBuf, _readingKana);
+                if (cfg.autoConvert && !_streamingDisplay.empty()) {
+                    RunAutoConvertNow();
+                }
+            }
+            RequestEdit(pic, EditAction::CommitComposition);
+            return S_OK;
+        }
+
+        if (wParam == VK_BACK) {
+            *pfEaten = TRUE;
+            _candWin.StopAutoConvertTimer();
+            if (_isClauseMode) {
+                _isClauseMode = false;
+                _clauses.clear();
+                _focusedClause = 0;
+                _candWin.Hide();
+                RequestEdit(pic, EditAction::UpdateComposition);
+                return S_OK;
+            }
+            if (!_rawAscii.empty()) {
+                _rawAscii.pop_back();
+                bool preferHalf = cfg.autoEnglishMix && _dict.IsLikelyEnglish(_rawAscii);
+                _romaji.RebuildFromRaw(_rawAscii, _readingKana, _romajiBuf, cfg.punctuationMode, preferHalf);
+            } else if (!_romajiBuf.empty()) {
+                _romajiBuf.pop_back();
+            } else if (!_readingKana.empty()) {
+                _readingKana.pop_back();
+            }
+
+            if (_rawAscii.empty() && _readingKana.empty() && _romajiBuf.empty()) {
+                RequestEdit(pic, EditAction::CancelComposition);
+            } else {
+                ScheduleAutoConvert(pic);
+                RequestEdit(pic, EditAction::UpdateComposition);
+            }
+            return S_OK;
+        }
+
+        // Clause navigation & resizing (Left / Right, Shift+Left / Shift+Right)
+        if (_isClauseMode && (wParam == VK_LEFT || wParam == VK_RIGHT)) {
+            *pfEaten = TRUE;
+            bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if (shift) {
+                ResizeFocusedClause(pic, (wParam == VK_LEFT) ? -1 : +1);
+            } else if (!_clauses.empty()) {
+                if (wParam == VK_LEFT) {
+                    _focusedClause = (_focusedClause - 1 + (int)_clauses.size()) % (int)_clauses.size();
+                } else {
+                    _focusedClause = (_focusedClause + 1) % (int)_clauses.size();
+                }
+                RequestEdit(pic, EditAction::UpdateComposition);
+            }
+            return S_OK;
+        }
+
+        // Space / Down / Tab -> Start clause decomposition or cycle candidate of focused clause
+        if (wParam == VK_SPACE || (HasActiveCandidates() && (wParam == VK_DOWN || wParam == VK_TAB))) {
+            *pfEaten = TRUE;
+            if (!_isClauseMode) {
+                StartClauseConversion(pic);
+            } else if (_focusedClause >= 0 && _focusedClause < (int)_clauses.size()) {
+                auto& seg = _clauses[_focusedClause];
+                if (!seg.candidates.empty()) {
+                    bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                    if (wParam == VK_TAB && shift) {
+                        seg.selected = (seg.selected - 1 + (int)seg.candidates.size()) % (int)seg.candidates.size();
+                    } else {
+                        seg.selected = (seg.selected + 1) % (int)seg.candidates.size();
+                    }
+                    RequestEdit(pic, EditAction::UpdateComposition);
+                }
+            }
+            return S_OK;
+        }
+
+        if (HasActiveCandidates() && wParam == VK_UP) {
+            *pfEaten = TRUE;
+            if (!_isClauseMode) {
+                StartClauseConversion(pic);
+            } else if (_focusedClause >= 0 && _focusedClause < (int)_clauses.size()) {
+                auto& seg = _clauses[_focusedClause];
+                if (!seg.candidates.empty()) {
+                    seg.selected = (seg.selected - 1 + (int)seg.candidates.size()) % (int)seg.candidates.size();
+                    RequestEdit(pic, EditAction::UpdateComposition);
+                }
+            }
+            return S_OK;
+        }
+
+        if (_isClauseMode && wParam >= '1' && wParam <= '9') {
+            int idx = (int)(wParam - '1');
+            if (_focusedClause >= 0 && _focusedClause < (int)_clauses.size()) {
+                auto& seg = _clauses[_focusedClause];
+                if (idx < (int)seg.candidates.size()) {
+                    *pfEaten = TRUE;
+                    seg.selected = idx;
+                    if (_focusedClause + 1 < (int)_clauses.size()) {
+                        _focusedClause++;
+                        RequestEdit(pic, EditAction::UpdateComposition);
+                    } else {
+                        RequestEdit(pic, EditAction::CommitComposition);
+                    }
+                    return S_OK;
+                }
+            }
+        }
+
+        if (wParam == VK_F6) {
+            *pfEaten = TRUE;
+            _candWin.StopAutoConvertTimer();
+            _romaji.FlushPendingN(_romajiBuf, _readingKana);
+            _isAutoPreview = false;
+            _isClauseMode = false;
+            _streamingDisplay.clear();
+            _clauses.clear();
+            _candidates.clear();
+            _candWin.Hide();
+            RequestEdit(pic, EditAction::UpdateComposition);
+            return S_OK;
+        }
+
+        if (wParam == VK_F7) {
+            *pfEaten = TRUE;
+            _candWin.StopAutoConvertTimer();
+            _romaji.FlushPendingN(_romajiBuf, _readingKana);
+            std::wstring kata = RomajiConverter::HiraganaToKatakana(_readingKana);
+            _clauses.clear();
+            ClauseSegment seg;
+            seg.reading = _readingKana;
+            seg.candidates.push_back({ kata, L"カタカナ", false, false });
+            _clauses.push_back(std::move(seg));
+            _focusedClause = 0;
+            _isClauseMode = true;
+            _candWin.Hide();
+            RequestEdit(pic, EditAction::UpdateComposition);
+            return S_OK;
+        }
+
+        if (wParam == VK_F10) {
+            *pfEaten = TRUE;
+            _candWin.StopAutoConvertTimer();
+            if (!_rawAscii.empty()) {
+                _clauses.clear();
+                ClauseSegment seg;
+                seg.reading = _rawAscii;
+                seg.candidates.push_back({ _rawAscii, L"英字", false, true });
+                _clauses.push_back(std::move(seg));
+                _focusedClause = 0;
+                _isClauseMode = true;
+                _candWin.Hide();
+                RequestEdit(pic, EditAction::UpdateComposition);
+            }
+            return S_OK;
+        }
+    }
+
+    // 5. Printable character (Romaji, English mixed, or half-width digits)
+    wchar_t ch = 0;
+    if (IsPrintableInputKey(wParam, ch)) {
+        *pfEaten = TRUE;
+        _lastDirectWasDigit = false;
+        if (_isClauseMode) {
+            // Commit synchronously so _isClauseMode and buffers are cleanly reset BEFORE appending the new char!
+            RequestEdit(pic, EditAction::CommitComposition, true);
+            if (_isClauseMode) {
+                ResetState();
+            }
+        }
+        bool preferHalf = cfg.autoEnglishMix && _dict.IsLikelyEnglish(_rawAscii);
+        _rawAscii += ch;
+        _romaji.Feed(ch, _romajiBuf, _readingKana, cfg.punctuationMode, preferHalf);
+        ScheduleAutoConvert(pic);
+        RequestEdit(pic, EditAction::UpdateComposition);
+        return S_OK;
+    }
+
+    // Track direct half-width digits when NOT composing so immediately following '.', ',', '-' stay half-width
+    if (!IsComposing()) {
+        bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        if ((!shift && wParam >= '0' && wParam <= '9') || (wParam >= VK_NUMPAD0 && wParam <= VK_NUMPAD9)) {
+            _lastDirectWasDigit = true;
+        } else if (wParam != VK_SHIFT && wParam != VK_LSHIFT && wParam != VK_RSHIFT) {
+            _lastDirectWasDigit = false;
+        }
+    }
+
+    return S_OK;
+}
+
+STDMETHODIMP AddyTextService::OnTestKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* pfEaten) {
+    if (pfEaten) *pfEaten = FALSE;
+    return S_OK;
+}
+
+STDMETHODIMP AddyTextService::OnKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* pfEaten) {
+    if (pfEaten) *pfEaten = FALSE;
+    return S_OK;
+}
+
+STDMETHODIMP AddyTextService::OnPreservedKey(ITfContext*, REFGUID, BOOL* pfEaten) {
+    if (pfEaten) *pfEaten = FALSE;
+    return S_OK;
+}
+
+void AddyTextService::RequestEdit(ITfContext* pic, EditAction action, bool sync) {
+    if (!pic) return;
+    auto* pSession = new AddyEditSession(this, pic, action);
+    HRESULT hrSession = S_OK;
+    DWORD flags = sync ? (TF_ES_SYNC | TF_ES_READWRITE) : (TF_ES_ASYNCDONTCARE | TF_ES_READWRITE);
+    pic->RequestEditSession(_tfClientId, pSession, flags, &hrSession);
+    pSession->Release();
+}
+
+HRESULT AddyTextService::DoUpdateComposition(TfEditCookie ec, ITfContext* pic) {
+    std::wstring text = CurrentCompositionText();
+
+    if (!_pComposition) {
+        ITfInsertAtSelection* pInsert = nullptr;
+        ITfRange* pRange = nullptr;
+        if (SUCCEEDED(pic->QueryInterface(IID_ITfInsertAtSelection, (void**)&pInsert)) && pInsert) {
+            pInsert->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, nullptr, 0, &pRange);
+            pInsert->Release();
+        }
+        if (pRange) {
+            ITfContextComposition* pCtxComp = nullptr;
+            if (SUCCEEDED(pic->QueryInterface(IID_ITfContextComposition, (void**)&pCtxComp)) && pCtxComp) {
+                pCtxComp->StartComposition(ec, pRange, static_cast<ITfCompositionSink*>(this), &_pComposition);
+                pCtxComp->Release();
+            }
+            pRange->Release();
+        }
+    }
+
+    if (_pComposition) {
+        ITfRange* pRange = nullptr;
+        if (SUCCEEDED(_pComposition->GetRange(&pRange)) && pRange) {
+            pRange->SetText(ec, 0, text.c_str(), (LONG)text.size());
+
+            ITfRange* pEnd = nullptr;
+            if (SUCCEEDED(pRange->Clone(&pEnd)) && pEnd) {
+                pEnd->Collapse(ec, TF_ANCHOR_END);
+                TF_SELECTION sel = {};
+                sel.range = pEnd;
+                sel.style.ase = TF_AE_NONE;
+                sel.style.fInterimChar = FALSE;
+                pic->SetSelection(ec, 1, &sel);
+                pEnd->Release();
+            }
+            pRange->Release();
+        }
+    }
+
+    if (HasActiveCandidates()) {
+        UpdateCandidateWindow(pic, ec);
+    } else {
+        _candWin.Hide();
+    }
+
+    return S_OK;
+}
+
+HRESULT AddyTextService::DoCommitComposition(TfEditCookie ec, ITfContext* pic) {
+    std::wstring committedText = CurrentCompositionText();
+    std::wstring committedReading = _readingKana.empty() ? _rawAscii : _readingKana;
+    std::wstring committedKey = _rawAscii;
+
+    if (_pComposition) {
+        ITfRange* pRange = nullptr;
+        if (SUCCEEDED(_pComposition->GetRange(&pRange)) && pRange) {
+            pRange->SetText(ec, 0, committedText.c_str(), (LONG)committedText.size());
+            ITfRange* pEnd = nullptr;
+            if (SUCCEEDED(pRange->Clone(&pEnd)) && pEnd) {
+                pEnd->Collapse(ec, TF_ANCHOR_END);
+                TF_SELECTION sel = {};
+                sel.range = pEnd;
+                sel.style.ase = TF_AE_NONE;
+                sel.style.fInterimChar = FALSE;
+                pic->SetSelection(ec, 1, &sel);
+                pEnd->Release();
+            }
+            pRange->Release();
+        }
+        _pComposition->EndComposition(ec);
+        _pComposition->Release();
+        _pComposition = nullptr;
+    }
+
+    if (!committedReading.empty() || !committedKey.empty()) {
+        _lastCommittedReading = committedReading;
+        _lastCommittedSurface = committedText;
+        _lastCommittedKey = committedKey;
+
+        // Record conversion learning for personal adaptation!
+        const auto& cfg = _settingsMgr.Get();
+        if (cfg.enableLearning) {
+            if (_isClauseMode && !_clauses.empty()) {
+                for (const auto& cl : _clauses) {
+                    if (!cl.reading.empty() && cl.CurrentText() != cl.reading) {
+                        _dict.RecordLearning(cl.reading, cl.CurrentText());
+                    }
+                }
+            } else if (committedText != committedReading) {
+                _dict.RecordLearning(committedReading, committedText);
+            }
+        }
+    }
+
+    _candWin.Hide();
+    ResetState();
+    return S_OK;
+}
+
+HRESULT AddyTextService::DoCancelComposition(TfEditCookie ec, ITfContext*) {
+    if (_pComposition) {
+        ITfRange* pRange = nullptr;
+        if (SUCCEEDED(_pComposition->GetRange(&pRange)) && pRange) {
+            pRange->SetText(ec, 0, L"", 0);
+            pRange->Release();
+        }
+        _pComposition->EndComposition(ec);
+        _pComposition->Release();
+        _pComposition = nullptr;
+    }
+    _candWin.Hide();
+    ResetState();
+    return S_OK;
+}
+
+void AddyTextService::UpdateCandidateWindow(ITfContext* pic, TfEditCookie ec) {
+    POINT pt = { 200, 200 };
+    bool gotPos = false;
+
+    if (_pComposition && pic) {
+        ITfContextView* pView = nullptr;
+        if (SUCCEEDED(pic->GetActiveView(&pView)) && pView) {
+            ITfRange* pRange = nullptr;
+            if (SUCCEEDED(_pComposition->GetRange(&pRange)) && pRange) {
+                RECT rc = {};
+                BOOL clipped = FALSE;
+                if (SUCCEEDED(pView->GetTextExt(ec, pRange, &rc, &clipped))) {
+                    pt.x = rc.left;
+                    pt.y = rc.bottom + 4;
+                    gotPos = true;
+                }
+                pRange->Release();
+            }
+            pView->Release();
+        }
+    }
+
+    if (!gotPos) {
+        GUITHREADINFO gti = { sizeof(gti) };
+        if (GetGUIThreadInfo(0, &gti) && gti.hwndCaret) {
+            pt.x = gti.rcCaret.left;
+            pt.y = gti.rcCaret.bottom + 4;
+            ClientToScreen(gti.hwndCaret, &pt);
+        }
+    }
+
+    const auto& cfg = _settingsMgr.Get();
+    bool isDark = SettingsManager::ResolveDarkTheme(cfg.themeMode);
+
+    if (_isClauseMode && _focusedClause >= 0 && _focusedClause < (int)_clauses.size()) {
+        std::vector<std::wstring> clauseTexts;
+        clauseTexts.reserve(_clauses.size());
+        for (const auto& cl : _clauses) clauseTexts.push_back(cl.CurrentText());
+        const auto& foc = _clauses[_focusedClause];
+        _candWin.Show(foc.candidates, foc.selected, pt, cfg.quickAddShortcut.display, isDark, cfg.autoConvert, clauseTexts, _focusedClause);
+    } else {
+        _candWin.Show(_candidates, _selectedCand, pt, cfg.quickAddShortcut.display, isDark, cfg.autoConvert);
+    }
+}

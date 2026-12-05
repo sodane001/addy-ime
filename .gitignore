@@ -1,0 +1,22 @@
+# Build outputs & compiled binaries
+**/build/
+**/bin/
+**/obj/
+*.exe
+*.dll
+*.o
+*.pdb
+*.tmp
+*.old_*
+
+# Large compiled binary dictionaries (bundled inside Release installer)
+*.bin
+
+# Previous local dev snapshots (kept locally; v1.0.0+ tracked in git)
+開発中バージョン/v0.*/
+
+# OS / Editor artifacts
+.DS_Store
+Thumbs.db
+.vs/
+*.user
