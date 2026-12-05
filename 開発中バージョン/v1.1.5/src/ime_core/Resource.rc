@@ -1,0 +1,32 @@
+#include <windows.h>
+#define IDI_ADDY_ICON 101
+
+IDI_ADDY_ICON ICON "../../assets/addy_icon.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,1,5,0
+ PRODUCTVERSION 1,1,5,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x2L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041104b0"
+        BEGIN
+            VALUE "CompanyName", "Addy IME Project"
+            VALUE "FileDescription", "Addy IME Text Input Processor (v1.1.5)"
+            VALUE "FileVersion", "1.1.5.0"
+            VALUE "InternalName", "AddyIME.dll"
+            VALUE "OriginalFilename", "AddyIME.dll"
+            VALUE "ProductName", "Addy IME"
+            VALUE "ProductVersion", "1.1.5"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x411, 1200
+    END
+END
