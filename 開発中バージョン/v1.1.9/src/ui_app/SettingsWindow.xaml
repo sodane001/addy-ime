@@ -1,0 +1,368 @@
+<Window x:Class="AddyIME.App.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Addy IME v1.1.9 設定・ユーザー辞書管理"
+        Width="920"
+        Height="660"
+        MinWidth="800"
+        MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource AddyBgBrush}"
+        FontFamily="Yu Gothic UI, Meiryo UI, Segoe UI"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="226" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Navigation Sidebar -->
+        <Border Grid.Column="0" Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="0,0,1,0" Padding="16,20">
+            <DockPanel LastChildFill="True">
+                <!-- Brand -->
+                <StackPanel DockPanel.Dock="Top" Margin="4,0,4,22">
+                    <Image Source="{DynamicResource AddyLogoImage}" Height="30" HorizontalAlignment="Left" Stretch="Uniform" />
+                    <Border Background="{DynamicResource AddyBadgeBgBrush}" CornerRadius="10" Padding="8,2" Margin="0,8,0,0" HorizontalAlignment="Left">
+                        <TextBlock Text="v1.1.9" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AddyGreenBrush}" />
+                    </Border>
+                </StackPanel>
+
+                <!-- Bottom Quick Add Button -->
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+                    <Button Content="+ クイック語句追加" Style="{StaticResource GreenButtonStyle}" Height="40" Click="OpenQuickAdd_Click" />
+                </StackPanel>
+
+                <!-- Navigation Menu -->
+                <StackPanel VerticalAlignment="Top">
+                    <RadioButton x:Name="NavDict" Content="ユーザー辞書" Style="{StaticResource NavButtonStyle}" IsChecked="True" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavShortcut" Content="ショートカットキー" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavGeneral" Content="入力・外観設定" Style="{StaticResource NavButtonStyle}" Checked="Nav_Checked" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Right Main Content Area -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- PAGE 1: User Dictionary -->
+            <Grid x:Name="PageDict" Grid.Row="0" Margin="26,22,26,16" Visibility="Visible">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Header -->
+                <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                    <TextBlock Text="ユーザー辞書" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource AddySlateBrush}" VerticalAlignment="Center" />
+                    <Border DockPanel.Dock="Right" Background="{DynamicResource AddyBannerBgBrush}" CornerRadius="12" Padding="10,4" VerticalAlignment="Center">
+                        <TextBlock x:Name="WordCountText" Text="登録語句: 0 件" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AddyBlueBrush}" />
+                    </Border>
+                </DockPanel>
+
+                <!-- Clean 2-Row Add Word Card (Zero Overlap!) -->
+                <Border Grid.Row="1" Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,14">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="12" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Row 1: Reading, InputKey & Surface -->
+                        <Grid Grid.Row="0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="1.2*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="日本語の読み（ひらがな）" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AddyMutedBrush}" Margin="0,0,0,5" />
+                                <TextBox x:Name="AddReadingBox" Style="{StaticResource ModernTextBoxStyle}" KeyDown="AddForm_KeyDown" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="入力キー（例: addy, gh）" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AddyMutedBrush}" Margin="0,0,0,5" />
+                                <TextBox x:Name="AddKeyBox" Style="{StaticResource ModernTextBoxStyle}" KeyDown="AddForm_KeyDown" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="4">
+                                <TextBlock Text="追加する語句（単語）" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AddyMutedBrush}" Margin="0,0,0,5" />
+                                <TextBox x:Name="AddSurfaceBox" Style="{StaticResource ModernTextBoxStyle}" KeyDown="AddForm_KeyDown" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Row 2: POS, Folder, Memo, Add Button -->
+                        <Grid Grid.Row="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="125" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="145" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="品詞" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AddyMutedBrush}" Margin="0,0,0,5" />
+                                <ComboBox x:Name="AddPosCombo" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0">
+                                    <ComboBoxItem Content="固有名詞" />
+                                    <ComboBoxItem Content="名詞" />
+                                    <ComboBoxItem Content="人名" />
+                                    <ComboBoxItem Content="専門用語" />
+                                    <ComboBoxItem Content="短縮よみ" />
+                                    <ComboBoxItem Content="記号・顔文字" />
+                                    <ComboBoxItem Content="その他" />
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="フォルダ（選択/新規入力）" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AddyMutedBrush}" Margin="0,0,0,5" />
+                                <ComboBox x:Name="AddFolderCombo" IsEditable="True" Height="36" FontSize="13" VerticalContentAlignment="Center" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="4">
+                                <TextBlock Text="メモ（任意）" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AddyMutedBrush}" Margin="0,0,0,5" />
+                                <TextBox x:Name="AddMemoBox" Style="{StaticResource ModernTextBoxStyle}" KeyDown="AddForm_KeyDown" />
+                            </StackPanel>
+                            <Button Grid.Column="6" Content="辞書に追加" Style="{StaticResource PrimaryButtonStyle}" Height="36" VerticalAlignment="Bottom" Click="AddWord_Click" />
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- Folder Filter + Search Bar -->
+                <Grid Grid.Row="2" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="165" />
+                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="フォルダ:" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddyMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <ComboBox x:Name="FolderFilterCombo" Grid.Column="1" Style="{StaticResource ModernComboBoxStyle}" SelectionChanged="FolderFilterCombo_SelectionChanged" />
+                    <TextBlock Grid.Column="3" Text="検索:" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddyMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <TextBox x:Name="SearchBox" Grid.Column="4" Style="{StaticResource ModernTextBoxStyle}" TextChanged="SearchBox_TextChanged" ToolTip="読み・入力キー・語句・フォルダ・メモで絞り込み" />
+                </Grid>
+
+                <!-- Word DataGrid -->
+                <Border Grid.Row="3" Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="1">
+                    <DataGrid x:Name="DictGrid" AutoGenerateColumns="False" CanUserAddRows="False"
+                              IsReadOnly="True" SelectionMode="Single" GridLinesVisibility="Horizontal"
+                              HeadersVisibility="Column" RowHeight="36" BorderThickness="0"
+                              Background="{DynamicResource AddyCardBrush}"
+                              RowBackground="{DynamicResource AddyCardBrush}"
+                              AlternatingRowBackground="{DynamicResource AddyRowAltBrush}"
+                              Foreground="{DynamicResource AddySlateBrush}"
+                              HorizontalGridLinesBrush="{DynamicResource AddyBorderBrush}">
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style TargetType="DataGridColumnHeader">
+                                <Setter Property="Background" Value="{DynamicResource AddySubCardBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AddyMutedBrush}" />
+                                <Setter Property="Padding" Value="12,9" />
+                                <Setter Property="FontSize" Value="12.5" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource AddyBorderBrush}" />
+                                <Setter Property="BorderThickness" Value="0,0,0,1" />
+                            </Style>
+                        </DataGrid.ColumnHeaderStyle>
+                        <DataGrid.CellStyle>
+                            <Style TargetType="DataGridCell">
+                                <Setter Property="Padding" Value="10,0" />
+                                <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="DataGridCell">
+                                            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter VerticalAlignment="Center" />
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </DataGrid.CellStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="フォルダ" Binding="{Binding Folder}" Width="100" />
+                            <DataGridTextColumn Header="読み" Binding="{Binding Reading}" Width="110" />
+                            <DataGridTextColumn Header="入力キー" Binding="{Binding InputKey}" Width="95" />
+                            <DataGridTextColumn Header="語句" Binding="{Binding Surface}" Width="165" FontWeight="SemiBold" />
+                            <DataGridTextColumn Header="品詞" Binding="{Binding PartOfSpeech}" Width="85" />
+                            <DataGridTextColumn Header="メモ" Binding="{Binding Memo}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Border>
+
+                <!-- Bottom Actions -->
+                <DockPanel Grid.Row="4" Margin="0,12,0,0" LastChildFill="False">
+                    <Button Content="選択した語句を削除" Style="{StaticResource SecondaryButtonStyle}" DockPanel.Dock="Left" Click="DeleteWord_Click" />
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                        <Button Content="TSV インポート" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="ImportTsv_Click" />
+                        <Button Content="TSV エクスポート" Style="{StaticResource SecondaryButtonStyle}" Click="ExportTsv_Click" />
+                    </StackPanel>
+                </DockPanel>
+            </Grid>
+
+            <!-- PAGE 2: Shortcuts -->
+            <ScrollViewer x:Name="PageShortcut" Grid.Row="0" Margin="26,22,26,16" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="ショートカットキー" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,6" />
+                    <TextBlock Text="Addy IME を選択しているときに動作するショートカットキーを自由に設定できます。" FontSize="13" Foreground="{DynamicResource AddyMutedBrush}" Margin="0,0,0,18" />
+
+                    <Border Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,0,14">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Text="語句追加ショートカットキー" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" />
+                                <TextBlock Text="誤変換したとき（変換中・確定直後）に押すと、読みを引き継いで語句追加メニューを開きます。" FontSize="12.5" Foreground="{DynamicResource AddyMutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="{DynamicResource AddySubCardBrush}" BorderBrush="{DynamicResource AddyBlueBrush}" BorderThickness="1.5" CornerRadius="6" Padding="14,7" Margin="0,0,10,0">
+                                    <TextBlock x:Name="QuickAddShortcutText" Text="Ctrl+Shift+A" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource AddyBlueBrush}" />
+                                </Border>
+                                <Button Content="変更" Style="{StaticResource PrimaryButtonStyle}" Click="RecordQuickAdd_Click" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,0,16">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Text="IME設定ショートカットキー" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" />
+                                <TextBlock Text="いつでも Addy IME の設定・ユーザー辞書管理画面を開きます。" FontSize="12.5" Foreground="{DynamicResource AddyMutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="{DynamicResource AddySubCardBrush}" BorderBrush="{DynamicResource AddyGreenBrush}" BorderThickness="1.5" CornerRadius="6" Padding="14,7" Margin="0,0,10,0">
+                                    <TextBlock x:Name="SettingsShortcutText" Text="Ctrl+Shift+S" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource AddyGreenBrush}" />
+                                </Border>
+                                <Button Content="変更" Style="{StaticResource GreenButtonStyle}" Click="RecordSettings_Click" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="RecordingHintBanner" Visibility="Collapsed" Background="#FEF3C7" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="6" Padding="14,10" Margin="0,0,0,16">
+                        <TextBlock x:Name="RecordingHintText" Text="新しいショートカットキーを押してください。Esc でキャンセルします。" FontSize="13" Foreground="#92400E" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    </Border>
+
+                    <Button Content="ショートカットをデフォルトに戻す" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Click="ResetShortcuts_Click" />
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- PAGE 3: General & Theme -->
+            <ScrollViewer x:Name="PageGeneral" Grid.Row="0" Margin="26,22,26,16" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="入力・外観設定" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,16" />
+
+                    <!-- Input Settings Card -->
+                    <Border Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="自動変換・日英混合入力" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,12" />
+                            <CheckBox x:Name="AutoConvertCheck" Content="入力中に過去の単語をリアルタイム自動変換する（ストリーミング変換）" FontSize="13.5" Margin="0,0,0,8" Checked="SettingChanged" Unchecked="SettingChanged" />
+
+                            <Grid Margin="26,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="194" />
+                                    <ColumnDefinition Width="200" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="末尾単語の自動変換遅延:" FontSize="13" Foreground="{DynamicResource AddyMutedBrush}" VerticalAlignment="Center" />
+                                <Slider x:Name="AutoDelaySlider" Grid.Column="1" Minimum="0" Maximum="1500" Value="450" Width="190" HorizontalAlignment="Left" IsSnapToTickEnabled="True" TickFrequency="50" VerticalAlignment="Center" ValueChanged="SettingChanged" />
+                                <TextBlock x:Name="AutoDelayValueText" Grid.Column="2" Text="450 ms" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddyBlueBrush}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                            </Grid>
+
+                            <CheckBox x:Name="AutoEnglishMixCheck" Content="日本語モードでも英語を入力すると自動で英語として入力する（日英混合）" FontSize="13.5" Margin="0,0,0,8" Checked="SettingChanged" Unchecked="SettingChanged" />
+                            <CheckBox x:Name="AutoCorrectTypoCheck" Content="入力ミス（打ち順逆転・濁音ミス・重複打鍵）を自動で補正候補に表示する" FontSize="13.5" Margin="0,0,0,8" Checked="SettingChanged" Unchecked="SettingChanged" />
+                            <CheckBox x:Name="EnableLearningCheck" Content="確定した変換を自動学習し、よく使う語句を次回から上位表示する" FontSize="13.5" Margin="0,0,0,8" Checked="SettingChanged" Unchecked="SettingChanged" />
+                            <CheckBox x:Name="SaveHistoryCheck" Content="変換履歴をローカルに保存する（不具合報告・変換改善用エクスポート対応）" FontSize="13.5" Margin="0,0,0,8" Checked="SettingChanged" Unchecked="SettingChanged" />
+                            <CheckBox x:Name="CheckUpdatesCheck" Content="起動時に GitHub でアップデートを自動確認する（1日1回・入力データ送信なし）" FontSize="13.5" Margin="0,0,0,8" Checked="SettingChanged" Unchecked="SettingChanged" />
+                            <CheckBox x:Name="RememberLastCheck" Content="確定直後の読み・語句を記憶し、誤変換直後の語句追加に自動入力する" FontSize="13.5" Margin="0,0,0,8" Checked="SettingChanged" Unchecked="SettingChanged" />
+                            <CheckBox x:Name="MsImeFallbackCheck" Content="Windows 標準の日本語変換エンジン (MS-IME) をフォールバック使用する" FontSize="13.5" Margin="0,0,0,14" Checked="SettingChanged" Unchecked="SettingChanged" />
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="220" />
+                                    <ColumnDefinition Width="200" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="候補ウィンドウの最大表示件数:" FontSize="13.5" Foreground="{DynamicResource AddySlateBrush}" VerticalAlignment="Center" />
+                                <Slider x:Name="MaxCandSlider" Grid.Column="1" Minimum="3" Maximum="15" Value="9" Width="190" HorizontalAlignment="Left" IsSnapToTickEnabled="True" TickFrequency="1" VerticalAlignment="Center" ValueChanged="SettingChanged" />
+                                <TextBlock x:Name="MaxCandValueText" Grid.Column="2" Text="9 件" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource AddyBlueBrush}" VerticalAlignment="Center" Margin="10,0,0,0" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="220" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="句読点スタイル (。 / . 切替):" FontSize="13.5" Foreground="{DynamicResource AddySlateBrush}" VerticalAlignment="Center" />
+                                <ComboBox x:Name="PunctCombo" Grid.Column="1" Style="{StaticResource ModernComboBoxStyle}" Width="310" HorizontalAlignment="Left" SelectionChanged="PunctCombo_SelectionChanged">
+                                    <ComboBoxItem Content="「。」「、」（数字・英語直後は自動で . ）" Tag="jp" />
+                                    <ComboBoxItem Content="「.」「,」（常に半角ピリオド・カンマ）" Tag="en" />
+                                    <ComboBoxItem Content="「.」「、」（ピリオド ＋ 読点）" Tag="mixed" />
+                                </ComboBox>
+                            </Grid>
+                            <TextBlock Text="※ 数字 (0-9) は常に半角で入力され、「。」も変換キーで「.」「．」へ柔軟に切替できます。" FontSize="11.5" Foreground="{DynamicResource AddyMutedBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Theme Card -->
+                    <Border Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="外観テーマ（黒 / 白 切替）" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,12" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="カラーモード:" FontSize="13.5" Foreground="{DynamicResource AddySlateBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <ComboBox x:Name="ThemeCombo" Style="{StaticResource ModernComboBoxStyle}" Width="280" SelectionChanged="ThemeCombo_SelectionChanged">
+                                    <ComboBoxItem Content="Windows のモードに合わせる（自動）" Tag="auto" />
+                                    <ComboBoxItem Content="ライトモード（白）" Tag="light" />
+                                    <ComboBoxItem Content="ダークモード（黒）" Tag="dark" />
+                                </ComboBox>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- System Integration & Info Card -->
+                    <Border Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18">
+                        <StackPanel>
+                            <TextBlock Text="システム連携・バージョン情報" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,12" />
+                            <TextBlock Text="Addy IME v1.1.9 — YouTuber・VTuber・ネット語句専用辞書 105,073 語内蔵（総計 802 万語超・ゼロコピー高速変換）" FontSize="13" Foreground="{DynamicResource AddyMutedBrush}" Margin="0,0,0,12" />
+                            <Border x:Name="UpdateBanner" Visibility="Collapsed" Background="{DynamicResource AddyBannerBgBrush}" BorderBrush="{DynamicResource AddyBlueBrush}" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,12">
+                                <DockPanel LastChildFill="True">
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                        <Button x:Name="DownloadUpdateBtn" Content="ダウンロードして更新" Style="{StaticResource GreenButtonStyle}" Margin="8,0,6,0" Click="DownloadUpdate_Click" />
+                                        <Button Content="リリースページを開く" Style="{StaticResource SecondaryButtonStyle}" Click="OpenReleasePage_Click" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="UpdateBannerText" Text="新しいバージョンが利用可能です。" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                </DockPanel>
+                            </Border>
+                            <WrapPanel Orientation="Horizontal">
+                                <Button x:Name="CheckUpdateBtn" Content="今すぐアップデート確認" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,6" Click="CheckUpdateNow_Click" />
+                                <Button Content="キーボード一覧 (Win+Space) に再登録" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,6" Click="ReregisterTip_Click" />
+                                <Button Content="変換履歴をエクスポート" Style="{StaticResource GreenButtonStyle}" Margin="0,0,10,6" Click="ExportHistory_Click" />
+                                <Button Content="変換履歴をクリア" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,6" Click="ClearHistory_Click" />
+                                <Button Content="候補優先度をリセット" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,6" Click="ClearCandPrefs_Click" />
+                                <Button Content="学習履歴をクリア" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,6" Click="ClearLearning_Click" />
+                                <Button Content="データ保存フォルダを開く" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,6" Click="OpenDataFolder_Click" />
+                                <Button Content="利用規約を見る" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,0,6" Click="OpenTerms_Click" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Bottom Status Bar -->
+            <Border Grid.Row="1" Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="0,1,0,0" Padding="20,9">
+                <TextBlock x:Name="FooterStatusText" Text="変更は即座に Addy IME に反映されます。" FontSize="12" Foreground="{DynamicResource AddyMutedBrush}" VerticalAlignment="Center" />
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
