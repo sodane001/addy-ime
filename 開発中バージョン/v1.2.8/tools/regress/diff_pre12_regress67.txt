@@ -1,0 +1,14 @@
+set=pre12_regress67 stat=1 : 4 of 67 lines differ from baseline_pre12_regress67.tsv (space 4, top3 2, span 0; Space-key result fixed 0, broken 3)
+before (v1.2.0)  ->  after (v1.2.1)
+
+#32  こんげつまつ    (expected: 2026年12月31日)
+    space  : 今月待つ  ->  今月末
+    clauses: [clauses] こんげつ|まつ  ->  [clauses] こんげつまつ
+#44  えいがをみる    (expected: 映画を観る)
+    space  : 映画を観る  ->  映画を見る  [BROKEN]
+    top3   : 映画を観る / エイガヲミル / えいがをみる  ->  映画を見る / 映画を観る / エイガヲミル  [BROKEN]
+#53  あかちゃんがうまれる    (expected: 赤ちゃんが産まれる)
+    space  : 赤ちゃんが産まれる  ->  赤ちゃんが生まれる  [BROKEN]
+#64  きのうのごはんがおいしかった    (expected: 昨日のご飯が美味しかった)
+    space  : 昨日のご飯が美味しかった  ->  昨日のご飯がおいしかった  [BROKEN]
+    top3   : 昨日のご飯が美味しかった / キノウノゴハンガオイシカッタ / きのうのごはんがおいしかった  ->  昨日のご飯がおいしかった / 昨日のご飯が美味しかった / キノウノゴハンガオイシカッタ  [BROKEN]
