@@ -1,0 +1,440 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using Microsoft.Win32;
+using AddyIME.App.Models;
+
+namespace AddyIME.App;
+
+public partial class SettingsWindow : Window
+{
+    private AddySettings _settings = new();
+    private List<UserWordEntry> _allWords = new();
+    private bool _isLoading = true;
+    private string? _recordingTarget = null;
+
+    public SettingsWindow()
+    {
+        InitializeComponent();
+        Loaded += (_, _) => ThemeManager.ApplyWindowTitleBar(this, ThemeManager.IsCurrentlyDark);
+        LoadAll();
+    }
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PageDict == null || PageShortcut == null || PageGeneral == null) return;
+        PageDict.Visibility = NavDict.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageShortcut.Visibility = NavShortcut.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PageGeneral.Visibility = NavGeneral.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void LoadAll()
+    {
+        _isLoading = true;
+        _settings = AddyStorage.LoadSettings();
+        _allWords = AddyStorage.LoadUserDict();
+
+        QuickAddShortcutText.Text = _settings.QuickAddShortcut.Display;
+        SettingsShortcutText.Text = _settings.SettingsShortcut.Display;
+        MaxCandSlider.Value = _settings.MaxCandidates;
+        MaxCandValueText.Text = $"{_settings.MaxCandidates} 件";
+        AutoConvertCheck.IsChecked = _settings.AutoConvert;
+        AutoDelaySlider.Value = _settings.AutoConvertDelayMs;
+        AutoDelayValueText.Text = _settings.AutoConvertDelayMs == 0 ? "0 ms (即時)" : $"{_settings.AutoConvertDelayMs} ms";
+        AutoEnglishMixCheck.IsChecked = _settings.AutoEnglishMix;
+        AutoCorrectTypoCheck.IsChecked = _settings.AutoCorrectTypo;
+        EnableLearningCheck.IsChecked = _settings.EnableLearning;
+        SaveHistoryCheck.IsChecked = _settings.SaveConversionHistory;
+        RememberLastCheck.IsChecked = _settings.RememberLastCommitted;
+        MsImeFallbackCheck.IsChecked = _settings.UseMsImeFallback;
+
+        ThemeCombo.SelectedIndex = _settings.ThemeMode switch
+        {
+            "light" => 1,
+            "dark" => 2,
+            _ => 0
+        };
+
+        PunctCombo.SelectedIndex = _settings.PunctuationMode switch
+        {
+            "en" => 1,
+            "mixed" => 2,
+            _ => 0
+        };
+
+        RefreshFolders();
+        RefreshGrid();
+        _isLoading = false;
+    }
+
+    private void RefreshFolders()
+    {
+        var folders = AddyStorage.GetFolders(_allWords);
+        var prevFilter = FolderFilterCombo.SelectedItem as string ?? "すべて";
+        var filterItems = new List<string> { "すべて" };
+        filterItems.AddRange(folders);
+
+        bool wasLoading = _isLoading;
+        _isLoading = true;
+        FolderFilterCombo.ItemsSource = filterItems;
+        FolderFilterCombo.SelectedItem = filterItems.Contains(prevFilter) ? prevFilter : "すべて";
+
+        var prevAddFolder = string.IsNullOrWhiteSpace(AddFolderCombo.Text) ? "未分類" : AddFolderCombo.Text;
+        AddFolderCombo.ItemsSource = folders;
+        AddFolderCombo.Text = prevAddFolder;
+        _isLoading = wasLoading;
+    }
+
+    private void RefreshGrid()
+    {
+        var q = (SearchBox?.Text ?? "").Trim();
+        var selectedFolder = FolderFilterCombo?.SelectedItem as string ?? "すべて";
+
+        IEnumerable<UserWordEntry> seq = _allWords.AsEnumerable().Reverse();
+        if (!string.IsNullOrEmpty(selectedFolder) && selectedFolder != "すべて")
+        {
+            seq = seq.Where(w => string.Equals(w.Folder, selectedFolder, StringComparison.Ordinal));
+        }
+        if (!string.IsNullOrEmpty(q))
+        {
+            seq = seq.Where(w => w.Reading.Contains(q, StringComparison.OrdinalIgnoreCase)
+                              || w.InputKey.Contains(q, StringComparison.OrdinalIgnoreCase)
+                              || w.Surface.Contains(q, StringComparison.OrdinalIgnoreCase)
+                              || w.Folder.Contains(q, StringComparison.OrdinalIgnoreCase)
+                              || w.Memo.Contains(q, StringComparison.OrdinalIgnoreCase));
+        }
+        var filtered = seq.ToList();
+
+        DictGrid.ItemsSource = filtered;
+        WordCountText.Text = selectedFolder == "すべて"
+            ? $"登録語句: {_allWords.Count} 件"
+            : $"[{selectedFolder}] {filtered.Count} / {_allWords.Count} 件";
+    }
+
+    private void FolderFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isLoading) RefreshGrid();
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!_isLoading) RefreshGrid();
+    }
+
+    private void AddForm_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            AddWord_Click(sender, e);
+        }
+    }
+
+    private void AddWord_Click(object sender, RoutedEventArgs e)
+    {
+        var reading = AddReadingBox.Text.Trim();
+        var inputKey = AddKeyBox.Text.Trim();
+        var surface = AddSurfaceBox.Text.Trim();
+        if ((string.IsNullOrWhiteSpace(reading) && string.IsNullOrWhiteSpace(inputKey)) || string.IsNullOrWhiteSpace(surface))
+        {
+            MessageBox.Show("「読み」または「入力キー」と、「追加する語句」を入力してください。", "Addy IME", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var pos = (AddPosCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "固有名詞";
+        var folder = string.IsNullOrWhiteSpace(AddFolderCombo.Text) ? "未分類" : AddFolderCombo.Text.Trim();
+        var memo = AddMemoBox.Text.Trim();
+
+        AddyStorage.AddOrPromoteWord(reading, surface, pos, memo, inputKey, folder);
+        _allWords = AddyStorage.LoadUserDict();
+        RefreshFolders();
+        RefreshGrid();
+
+        AddReadingBox.Clear();
+        AddKeyBox.Clear();
+        AddSurfaceBox.Clear();
+        AddMemoBox.Clear();
+        AddReadingBox.Focus();
+        var label = !string.IsNullOrEmpty(reading) && !string.IsNullOrEmpty(inputKey)
+            ? $"{reading} / {inputKey}"
+            : (!string.IsNullOrEmpty(reading) ? reading : inputKey);
+        FooterStatusText.Text = $"[{folder}] 「{label} → {surface}」をユーザー辞書に追加しました。";
+    }
+
+    private void DeleteWord_Click(object sender, RoutedEventArgs e)
+    {
+        if (DictGrid.SelectedItem is not UserWordEntry entry)
+        {
+            MessageBox.Show("削除する語句を選択してください。", "Addy IME", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        _allWords.RemoveAll(x => x.Reading == entry.Reading && x.InputKey == entry.InputKey && x.Surface == entry.Surface && x.PartOfSpeech == entry.PartOfSpeech && x.Folder == entry.Folder);
+        AddyStorage.SaveUserDict(_allWords);
+        RefreshFolders();
+        RefreshGrid();
+        FooterStatusText.Text = $"「{entry.Reading} → {entry.Surface}」を削除しました。";
+    }
+
+    private void ImportTsv_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "ユーザー辞書をインポート (TSV / テキスト)",
+            Filter = "TSV / テキスト (*.tsv;*.txt)|*.tsv;*.txt|すべてのファイル (*.*)|*.*"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        int added = 0;
+        foreach (var raw in File.ReadAllLines(dlg.FileName, Encoding.UTF8))
+        {
+            var line = raw.Trim();
+            if (string.IsNullOrEmpty(line) || line.StartsWith("#")) continue;
+            var cols = line.Split('\t');
+            if (cols.Length >= 2 && !string.IsNullOrWhiteSpace(cols[1]))
+            {
+                AddyStorage.AddOrPromoteWord(
+                    cols[0], cols[1],
+                    cols.Length >= 3 ? cols[2] : "固有名詞",
+                    cols.Length >= 4 ? cols[3] : "",
+                    cols.Length >= 5 ? cols[4] : "",
+                    cols.Length >= 6 ? cols[5] : "未分類");
+                added++;
+            }
+        }
+        _allWords = AddyStorage.LoadUserDict();
+        RefreshFolders();
+        RefreshGrid();
+        FooterStatusText.Text = $"{added} 件の語句をインポートしました。";
+    }
+
+    private void ExportTsv_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "ユーザー辞書をエクスポート",
+            FileName = "addy_user_dict.tsv",
+            Filter = "TSV ファイル (*.tsv)|*.tsv|テキスト ファイル (*.txt)|*.txt"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        File.Copy(AddyStorage.UserDictPath, dlg.FileName, true);
+        FooterStatusText.Text = $"ユーザー辞書をエクスポートしました: {dlg.FileName}";
+    }
+
+    private void RecordQuickAdd_Click(object sender, RoutedEventArgs e)
+    {
+        _recordingTarget = "quickAdd";
+        RecordingHintBanner.Visibility = Visibility.Visible;
+        RecordingHintText.Text = "【語句追加ショートカット】新しいキー組み合わせを押してください（例: Ctrl + Shift + A）。Esc でキャンセルします。";
+    }
+
+    private void RecordSettings_Click(object sender, RoutedEventArgs e)
+    {
+        _recordingTarget = "settings";
+        RecordingHintBanner.Visibility = Visibility.Visible;
+        RecordingHintText.Text = "【IME設定ショートカット】新しいキー組み合わせを押してください（例: Ctrl + Shift + S）。Esc でキャンセルします。";
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_recordingTarget == null) return;
+        e.Handled = true;
+
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.Escape)
+        {
+            _recordingTarget = null;
+            RecordingHintBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
+            return;
+
+        var mods = Keyboard.Modifiers;
+        bool ctrl = mods.HasFlag(ModifierKeys.Control);
+        bool shift = mods.HasFlag(ModifierKeys.Shift);
+        bool alt = mods.HasFlag(ModifierKeys.Alt);
+
+        if (!ctrl && !alt && !shift)
+        {
+            RecordingHintText.Text = "Ctrl / Alt / Shift のいずれかと組み合わせて指定してください。";
+            return;
+        }
+
+        int vk = KeyInterop.VirtualKeyFromKey(key);
+        var parts = new List<string>();
+        if (ctrl) parts.Add("Ctrl");
+        if (shift) parts.Add("Shift");
+        if (alt) parts.Add("Alt");
+        parts.Add(FormatKeyName(key));
+        string display = string.Join("+", parts);
+
+        var cfg = new ShortcutConfig { Ctrl = ctrl, Shift = shift, Alt = alt, Vk = vk, Display = display };
+
+        if (_recordingTarget == "quickAdd")
+        {
+            _settings.QuickAddShortcut = cfg;
+            QuickAddShortcutText.Text = display;
+            FooterStatusText.Text = $"語句追加ショートカットを「{display}」に変更しました。";
+        }
+        else if (_recordingTarget == "settings")
+        {
+            _settings.SettingsShortcut = cfg;
+            SettingsShortcutText.Text = display;
+            FooterStatusText.Text = $"IME設定ショートカットを「{display}」に変更しました。";
+        }
+
+        AddyStorage.SaveSettings(_settings);
+        _recordingTarget = null;
+        RecordingHintBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private static string FormatKeyName(Key key)
+    {
+        if (key >= Key.D0 && key <= Key.D9) return ((char)('0' + (key - Key.D0))).ToString();
+        return key.ToString();
+    }
+
+    private void ResetShortcuts_Click(object sender, RoutedEventArgs e)
+    {
+        var def = new AddySettings();
+        _settings.QuickAddShortcut = def.QuickAddShortcut;
+        _settings.SettingsShortcut = def.SettingsShortcut;
+        AddyStorage.SaveSettings(_settings);
+        QuickAddShortcutText.Text = _settings.QuickAddShortcut.Display;
+        SettingsShortcutText.Text = _settings.SettingsShortcut.Display;
+        FooterStatusText.Text = "ショートカットキーをデフォルトに戻しました。";
+    }
+
+    private void SettingChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading) return;
+        _settings.MaxCandidates = (int)MaxCandSlider.Value;
+        MaxCandValueText.Text = $"{_settings.MaxCandidates} 件";
+        _settings.AutoConvert = AutoConvertCheck.IsChecked ?? true;
+        _settings.AutoConvertDelayMs = (int)AutoDelaySlider.Value;
+        AutoDelayValueText.Text = _settings.AutoConvertDelayMs == 0 ? "0 ms (即時)" : $"{_settings.AutoConvertDelayMs} ms";
+        _settings.AutoEnglishMix = AutoEnglishMixCheck.IsChecked ?? true;
+        _settings.AutoCorrectTypo = AutoCorrectTypoCheck.IsChecked ?? true;
+        _settings.EnableLearning = EnableLearningCheck.IsChecked ?? true;
+        _settings.SaveConversionHistory = SaveHistoryCheck.IsChecked ?? false;
+        _settings.RememberLastCommitted = RememberLastCheck.IsChecked ?? true;
+        _settings.UseMsImeFallback = MsImeFallbackCheck.IsChecked ?? true;
+        AddyStorage.SaveSettings(_settings);
+        FooterStatusText.Text = "入力設定を保存しました。";
+    }
+
+    private void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading) return;
+        if (ThemeCombo.SelectedItem is ComboBoxItem item && item.Tag is string mode)
+        {
+            _settings.ThemeMode = mode;
+            AddyStorage.SaveSettings(_settings);
+            ThemeManager.ApplyTheme(mode);
+            FooterStatusText.Text = $"外観テーマを「{item.Content}」に変更しました。";
+        }
+    }
+
+    private void PunctCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoading) return;
+        if (PunctCombo.SelectedItem is ComboBoxItem item && item.Tag is string mode)
+        {
+            _settings.PunctuationMode = mode;
+            AddyStorage.SaveSettings(_settings);
+            FooterStatusText.Text = $"句読点スタイルを「{item.Content}」に変更しました。";
+        }
+    }
+
+    private void ClearLearning_Click(object sender, RoutedEventArgs e)
+    {
+        AddyStorage.ClearLearning();
+        FooterStatusText.Text = "変換学習履歴をクリアしました。";
+    }
+
+    private void ExportHistory_Click(object sender, RoutedEventArgs e)
+    {
+        var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        var dlg = new SaveFileDialog
+        {
+            Title = "変換履歴レポートをエクスポート",
+            FileName = $"AddyIME_History_v{AddyStorage.AppVersion}_{stamp}.md",
+            Filter = "Markdown レポート (*.md)|*.md|JSON データ (*.json)|*.json|TSV データ (*.tsv)|*.tsv"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        int count = AddyStorage.ExportConversionHistory(dlg.FileName, _settings);
+        FooterStatusText.Text = $"変換履歴 ({count} 件) とバージョン・設定情報をエクスポートしました: {dlg.FileName}";
+        if (count == 0)
+        {
+            MessageBox.Show(
+                "現在の変換履歴は 0 件ですが、バージョン・設定情報付きのレポートファイルを出力しました。\n\n履歴を記録するには「変換履歴をローカルに保存する」を ON にして入力してください。",
+                "Addy IME",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+    }
+
+    private void ClearHistory_Click(object sender, RoutedEventArgs e)
+    {
+        var res = MessageBox.Show(
+            "ローカルに保存されている変換履歴をすべて削除しますか？",
+            "Addy IME",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (res != MessageBoxResult.Yes) return;
+
+        AddyStorage.ClearConversionHistory();
+        FooterStatusText.Text = "変換履歴をクリアしました。";
+    }
+
+    private void ReregisterTip_Click(object sender, RoutedEventArgs e)
+    {
+        bool ok = TipRegistrar.RegisterForCurrentUser();
+        FooterStatusText.Text = ok
+            ? "Windows のキーボードレイアウト一覧 (Win+Space) に Addy IME を登録しました。"
+            : "キーボード一覧への登録に失敗しました。インストーラーから再インストールをお試しください。";
+    }
+
+    private void OpenQuickAdd_Click(object sender, RoutedEventArgs e)
+    {
+        var win = new QuickAddWindow("", "");
+        win.Owner = this;
+        win.ShowDialog();
+        _allWords = AddyStorage.LoadUserDict();
+        RefreshFolders();
+        RefreshGrid();
+    }
+
+    private void OpenDataFolder_Click(object sender, RoutedEventArgs e)
+    {
+        Process.Start(new ProcessStartInfo("explorer.exe", AddyStorage.DataDir) { UseShellExecute = true });
+    }
+
+    private void OpenTerms_Click(object sender, RoutedEventArgs e)
+    {
+        string termsPath = System.IO.Path.Combine(AppContext.BaseDirectory, "TERMS.txt");
+        if (System.IO.File.Exists(termsPath))
+        {
+            Process.Start(new ProcessStartInfo("notepad.exe", $"\"{termsPath}\"") { UseShellExecute = true });
+        }
+        else
+        {
+            MessageBox.Show(
+                "Addy IME 利用規約\n\n" +
+                "・個人/商用を問わず無償で利用できます。\n" +
+                "・入力内容・ユーザー辞書・変換学習履歴はすべてローカル PC（%LOCALAPPDATA%\\AddyIME）にのみ保存され、外部サーバーへの送信は一切行いません。\n" +
+                "・本ソフトウェアは現状有姿（AS IS）で提供されます。",
+                "Addy IME 利用規約",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+    }
+}

@@ -1,0 +1,11 @@
+set=set77 stat=1 : 3 of 77 lines differ from baseline_set77.tsv (space 3, top3 0, span 0; Space-key result fixed 3, broken 0)
+before (v1.2.0)  ->  after (v1.2.1)
+
+#53  かぜがつよい    (expected: 風が強い)
+    space  : 風邪が強い  ->  風が強い  [FIXED]
+#59  くらいへや    (expected: 暗い部屋)
+    space  : くらい部屋  ->  暗い部屋  [FIXED]
+    clauses: [clauses] くらい|へや  ->  [clauses] くらいへや
+#61  あついおちゃ    (expected: 熱いお茶)
+    space  : 暑いお茶  ->  熱いお茶  [FIXED]
+    clauses: [clauses] あつい|おちゃ  ->  [clauses] あついおちゃ

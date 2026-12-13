@@ -1,0 +1,67 @@
+kaisai	かいさい	開催	LM-Bi	会議を	top
+kyouyuu	きょうゆう	共有	LM-Bi	資料を	top
+syuusei	しゅうせい	修正	LM-Bi	バグを	top
+ma-ji	まーじ	マージ	LM-Bi	プルリクを	top
+kireru	きれる	切れる	LM-Bi	充電が	top
+orimasu	おります	おります	LM-Bi	お世話になって	top
+yorosiku	よろしく	よろしく	LM-Bi	ご確認	top
+kensaku	けんさく	検索	LM-Bi	スマホで	top
+soudan	そうだん	相談	LM-Bi	友達と	top
+jikkou	じっこう	実行	LM-Bi	テストを	top
+hozon	ほぞん	保存	LM-Bi	ファイルを	top
+teisyutu	ていしゅつ	提出	LM-Bi	資料を	top
+kaigiwokaisaisuru	かいぎをかいさいする	会議を開催する	LM-Vit		top
+siryouwokyouyuusimasu	しりょうをきょうゆうします	資料を共有します	LM-Vit		top
+baguwosyuuseisimasita	ばぐをしゅうせいしました	バグを修正しました	LM-Vit		top
+juudengakireta	じゅうでんがきれた	充電が切れた	LM-Vit		top
+pururikuwoma-jisita	ぷるりくをまーじした	プルリクをマージした	LM-Vit		top
+sumahodekensakusuru	すまほでけんさくする	スマホで検索する	LM-Vit		top
+tomodatitosoudansuru	ともだちとそうだんする	友達と相談する	LM-Vit		top
+tesutowojikkousuru	てすとをじっこうする	テストを実行する	LM-Vit		top
+fairuwohozonsita	ふぁいるをほぞんした	ファイルを保存した	LM-Vit		top
+amegahuttekita	あめがふってきた	雨が降ってきた	LM-Vit		top
+syorigahayakunatta	しょりがはやくなった	処理が速くなった	LM-Vit		top
+seidogaagatta	せいどがあがった	精度が上がった	LM-Vit		top
+yoteiwokakuninsuru	よていをかくにんする	予定を確認する	LM-Vit		top
+me-ruwohensinsuru	めーるをへんしんする	メールを返信する	LM-Vit		top
+ko-dowokaiteiru	こーどをかいている	コードを書いている	LM-Vit		top
+syuumatuniryokouheiku	しゅうまつにりょこうへいく	週末に旅行へ行く	LM-Vit		top
+#FF0080=	#FF0080=	rgb(255, 0, 128)	Color		top
+rgb(255,0,128)=	rgb(255,0,128)=	#FF0080	Color		top
+5000off20=	5000off20=	4,000円	Discount		top
+kongetumatu	こんげつまつ	2026年12月31日	MonthEnd		any
+1000001	1000001	東京都千代田区千代田	Postal		any
+0xFF=	0xFF=	255	Radix		top
+255hex=	255hex=	0xFF	Radix		top
+10inch=	10inch=	25.4cm	Unit		top
+100c=	100c=	212°F	Temp		top
+sqrt(144)=	sqrt(144)=	12	Calc		top
+2026nen	2026ねん	令和8年	Era		any
+reiwa8nen	れいわ8ねん	2026年	Era		any
+1000en	1000えん	1,100円(税込)	Tax		any
+ongakuwokiku	おんがくをきく	音楽を聴く	Homophone		top
+syasinwotoru	しゃしんをとる	写真を撮る	Homophone		top
+eigawomiru	えいがをみる	映画を観る	Homophone		top
+byoukiganaoru	びょうきがなおる	病気が治る	Homophone		top
+baguganaoru	ばぐがなおる	バグが直る	Homophone		top
+koorigatokeru	こおりがとける	氷が溶ける	Homophone		top
+hoterunitomaru	ほてるにとまる	ホテルに泊まる	Homophone		top
+si-ruwoharu	しーるをはる	シールを貼る	Homophone		top
+kasawosasu	かさをさす	傘を差す	Homophone		top
+anawohoru	あなをほる	穴を掘る	Homophone		top
+renrakuwotatu	れんらくをたつ	連絡を断つ	Homophone		top
+akatyangaumareru	あかちゃんがうまれる	赤ちゃんが産まれる	Homophone		top
+kouhosyawoosu	こうほしゃをおす	候補者を推す	Homophone		top
+kusurigakiku	くすりがきく	薬が効く	Homophone		top
+tekiwosemeru	てきをせめる	敵を攻める	Homophone		top
+taiyouganoboru	たいようがのぼる	太陽が昇る	Homophone		top
+tegaitai	てがいたい	手が痛い	1-Char		top
+megatukareta	めがつかれた	目が疲れた	1-Char		top
+hiwotukeru	ひをつける	火をつける	1-Char		top
+yugawaku	ゆがわく	湯が沸く	1-Char		top
+egaumai	えがうまい	絵が上手い	1-Char		top
+kyouhaiitenkidesune	きょうはいいてんきですね	今日はいい天気ですね	Regress		top
+kinounogohangaoisikatta	きのうのごはんがおいしかった	昨日のご飯が美味しかった	Regress		top
+hikakintyanneruwomiru	ひかきんちゃんねるをみる	ヒカキンチャンネルを見る	Regress		top
+karenitottetaisetunakoto	かれにとってたいせつなこと	彼にとって大切なこと	Regress		top
+hana	はな	花	Regress		top

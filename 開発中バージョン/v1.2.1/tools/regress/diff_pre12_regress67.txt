@@ -1,0 +1,8 @@
+set=pre12_regress67 stat=1 : 2 of 67 lines differ from baseline_pre12_regress67.tsv (space 2, top3 0, span 0; Space-key result fixed 0, broken 1)
+before (v1.2.0)  ->  after (v1.2.1)
+
+#32  こんげつまつ    (expected: 2026年12月31日)
+    space  : 今月待つ  ->  今月末
+    clauses: [clauses] こんげつ|まつ  ->  [clauses] こんげつまつ
+#53  あかちゃんがうまれる    (expected: 赤ちゃんが産まれる)
+    space  : 赤ちゃんが産まれる  ->  赤ちゃんが生まれる  [BROKEN]

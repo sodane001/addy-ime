@@ -1,0 +1,8400 @@
+#pragma once
+#include <windows.h>
+#include <string>
+#include <vector>
+#include <array>
+#include <ctime>
+#include <cmath>
+#include <cstdio>
+#include <unordered_map>
+#include <unordered_set>
+#include <algorithm>
+#include "Settings.h"
+#include "MappedDict.h"
+#include "TrendingDict.h"
+#include "StatEngine.h"
+#include "Collocation.h"
+#include "NumberPhrase.h"
+
+#ifndef FELANG_REQ_CONV
+#define FELANG_REQ_CONV              0x00010000
+#define FELANG_REQ_RECONV            0x00020000
+#define FELANG_CMODE_MONORUBY        0x00000002
+#define FELANG_CMODE_NOPRUNING       0x00000004
+#define FELANG_CMODE_KATAKANAOUT     0x00000008
+#define FELANG_CMODE_HIRAGANAOUT     0x00000000
+#define FELANG_CMODE_HALFWIDTHOUT    0x00000010
+#define FELANG_CMODE_FULLWIDTHOUT    0x00000020
+#define FELANG_CMODE_MERGECAND       0x00001000
+#define FELANG_CMODE_ROMAN           0x00002000
+#define FELANG_CMODE_BESTFIRST       0x00004000
+#define FELANG_CMODE_USENOREVWORDS   0x00008000
+#define FELANG_CMODE_NONE            0x01000000
+#define FELANG_CMODE_PLAURALCLAUSE   0x02000000
+#define FELANG_CMODE_SINGLECONVERT   0x04000000
+#define FELANG_CMODE_AUTOMATIC       0x08000000
+#define FELANG_CMODE_PHRASEPREDICT   0x10000000
+#define FELANG_CMODE_CONVERSATION    0x20000000
+#define FELANG_CMODE_NOINVISIBLECHAR 0x40000000
+#endif
+
+#pragma pack(push, 1)
+struct ADDY_WDD {
+    WORD wDispPos;
+    union { WORD wReadPos; WORD wCompPos; };
+    WORD cchDisp;
+    union { WORD cchRead; WORD cchComp; };
+    DWORD WDD_nReserve1;
+    WORD nPos;
+    WORD fPhrase : 1;
+    WORD fAutoCorrect : 1;
+    WORD fNumericPrefix : 1;
+    WORD fUserRegistered : 1;
+    WORD fUnknown : 1;
+    WORD fRecentUsed : 1;
+    WORD : 10;
+    VOID* pReserved;
+};
+
+struct ADDY_MORRSLT {
+    DWORD dwSize;
+    WCHAR* pwchOutput;
+    WORD cchOutput;
+    union { WCHAR* pwchRead; WCHAR* pwchComp; };
+    union { WORD cchRead; WORD cchComp; };
+    WORD* pchInputPos;
+    WORD* pchOutputIdxWDD;
+    union { WORD* pchReadIdxWDD; WORD* pchCompIdxWDD; };
+    WORD* paMonoRubyPos;
+    ADDY_WDD* pWDD;
+    INT cWDD;
+    VOID* pPrivate;
+    WCHAR BLKBuff[1];
+};
+#pragma pack(pop)
+
+static const IID ADDY_IID_IFELanguage = {
+    0x019f7152, 0xe6db, 0x11d0, { 0x83, 0xc3, 0x00, 0xc0, 0x4f, 0xdd, 0xb8, 0x2e }
+};
+
+struct IAddyFELanguage : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Open() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Close() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetJMorphResult(
+        DWORD dwRequest, DWORD dwCMode, INT cwchInput,
+        const WCHAR* pwchInput, DWORD* pfCInfo, ADDY_MORRSLT** ppResult) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetConversionModeCaps(DWORD* pdwCaps) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPhonetic(BSTR string, LONG start, LONG length, BSTR* phonetic) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetConversion(BSTR string, LONG start, LONG length, BSTR* result) = 0;
+};
+
+struct CandidateItem {
+    std::wstring text;
+    std::wstring annotation;
+    bool isUserWord = false;
+    bool isAutoEnglish = false;
+    bool isAutoCorrected = false;
+    bool isLearned = false;
+};
+
+class RomajiConverter {
+public:
+    RomajiConverter() { InitTable(); }
+
+    void Feed(wchar_t ch, std::wstring& romajiBuf, std::wstring& outKana,
+              const std::wstring& punctMode = L"jp", bool preferHalfPeriod = false) const {
+        if (ch >= L'A' && ch <= L'Z') {
+            ch = (wchar_t)(ch - L'A' + L'a');
+        }
+
+        // v1.2.0-pre.13 (sim): "zz" is first a normal sokuon (っ + pending z) so that guzzu -> ぐっず (グッズ),
+        // jazzu -> じゃっず. Only when NO vowel follows does it become the zz=々 shortcut (hitozz -> ひと々).
+        if (romajiBuf == L"z" && !outKana.empty() && outKana.back() == L'っ' &&
+            ch != L'a' && ch != L'i' && ch != L'u' && ch != L'e' && ch != L'o' && ch != L'y') {
+            outKana.back() = L'々';
+            romajiBuf.clear();
+        }
+
+        // Google IME / Mozc classic Z-key symbol shortcuts! (expanded in v1.2.0-pre.10: z0..z9, zz=々 via the rule above)
+        if (romajiBuf == L"z") {
+            const wchar_t* zSym = nullptr;
+            switch (ch) {
+                case L'h': zSym = L"←"; break;
+                case L'j': zSym = L"↓"; break;
+                case L'k': zSym = L"↑"; break;
+                case L'l': zSym = L"→"; break;
+                case L'.': zSym = L"…"; break;
+                case L',': zSym = L"‥"; break;
+                case L'-': zSym = L"〜"; break;
+                case L'/': zSym = L"・"; break;
+                case L'[': zSym = L"『"; break;
+                case L']': zSym = L"』"; break;
+                case L'(': zSym = L"（"; break;
+                case L')': zSym = L"）"; break;
+                case L'<': zSym = L"≪"; break;
+                case L'>': zSym = L"≫"; break;
+                case L':': zSym = L"："; break;
+                case L';': zSym = L"；"; break;
+                case L'~': zSym = L"〜"; break;
+                case L'!': zSym = L"‼"; break;
+                case L'?': zSym = L"⁉"; break;
+                case L'0': zSym = L"〇"; break;
+                case L'1': zSym = L"①"; break;
+                case L'2': zSym = L"②"; break;
+                case L'3': zSym = L"③"; break;
+                case L'4': zSym = L"④"; break;
+                case L'5': zSym = L"⑤"; break;
+                case L'6': zSym = L"⑥"; break;
+                case L'7': zSym = L"⑦"; break;
+                case L'8': zSym = L"⑧"; break;
+                case L'9': zSym = L"⑨"; break;
+            }
+            if (zSym) {
+                romajiBuf.clear();
+                outKana += zSym;
+                return;
+            }
+        }
+
+        // Digits are ALWAYS half-width!
+        if (ch >= L'0' && ch <= L'9') {
+            FlushPendingN(romajiBuf, outKana);
+            outKana += ch;
+            return;
+        }
+
+        bool prevIsDigit = (!outKana.empty() && outKana.back() >= L'0' && outKana.back() <= L'9');
+        bool hasAnyDigit = prevIsDigit;
+        if (!hasAnyDigit) {
+            for (wchar_t kc : outKana) {
+                if (kc >= L'0' && kc <= L'9') { hasAnyDigit = true; break; }
+            }
+        }
+        // IRONCLAD RULE: Whenever composition contains ANY digit (e.g. v1.0.0, 3.14), '.' is ALWAYS half-width '.'!
+        bool useHalfPeriod = preferHalfPeriod || hasAnyDigit || punctMode == L"en" || punctMode == L"mixed";
+        bool useHalfComma = preferHalfPeriod || prevIsDigit || punctMode == L"en";
+
+        // Explicit Mozc / MS-IME "n'" -> "ん" (e.g. shin'ya -> しんや, tan'i -> たんい)
+        if (romajiBuf == L"n" && ch == L'\'') {
+            romajiBuf.clear();
+            outKana += L"ん";
+            return;
+        }
+
+        if (ch == L'-') { FlushPendingN(romajiBuf, outKana); outKana += (prevIsDigit ? L"-" : L"ー"); return; }
+        if (ch == L'.') { FlushPendingN(romajiBuf, outKana); outKana += (useHalfPeriod ? L"." : L"。"); return; }
+        if (ch == L',') { FlushPendingN(romajiBuf, outKana); outKana += (useHalfComma ? L"," : L"、"); return; }
+        if (ch == L'+' || ch == L'*' || ch == L'=' || ch == L'(' || ch == L')' || ch == L'^' || ch == L'%') {
+            FlushPendingN(romajiBuf, outKana);
+            outKana += ch;
+            return;
+        }
+        if (ch == L'[') { FlushPendingN(romajiBuf, outKana); outKana += L"「"; return; }
+        if (ch == L']') { FlushPendingN(romajiBuf, outKana); outKana += L"」"; return; }
+        if (ch == L'/') { FlushPendingN(romajiBuf, outKana); outKana += (prevIsDigit ? L"/" : L"・"); return; }
+        if (ch == L'!') { FlushPendingN(romajiBuf, outKana); outKana += L"！"; return; }
+        if (ch == L'?') { FlushPendingN(romajiBuf, outKana); outKana += L"？"; return; }
+
+        if (ch < L'a' || ch > L'z') {
+            FlushPendingN(romajiBuf, outKana);
+            outKana += ch;
+            return;
+        }
+
+        if (romajiBuf == L"n" && ch != L'a' && ch != L'i' && ch != L'u' && ch != L'e' && ch != L'o' && ch != L'y' && ch != L'n') {
+            outKana += L"ん";
+            romajiBuf.clear();
+        }
+
+        if (romajiBuf.size() == 1 && romajiBuf[0] == ch && ch != L'a' && ch != L'i' && ch != L'u' && ch != L'e' && ch != L'o' && ch != L'n') {
+            outKana += L"っ";
+            return;
+        }
+
+        romajiBuf += ch;
+
+        auto it = _table.find(romajiBuf);
+        if (it != _table.end()) {
+            outKana += it->second;
+            romajiBuf.clear();
+            return;
+        }
+
+        if (IsPrefix(romajiBuf)) {
+            return;
+        }
+
+        std::wstring last(1, ch);
+        auto it2 = _table.find(last);
+        if (it2 != _table.end()) {
+            outKana += romajiBuf.substr(0, romajiBuf.size() - 1);
+            outKana += it2->second;
+            romajiBuf.clear();
+        } else if (IsPrefix(last)) {
+            outKana += romajiBuf.substr(0, romajiBuf.size() - 1);
+            romajiBuf = last;
+        } else {
+            outKana += romajiBuf;
+            romajiBuf.clear();
+        }
+    }
+
+    void FlushPendingN(std::wstring& romajiBuf, std::wstring& outKana) const {
+        if (romajiBuf == L"n") {
+            outKana += L"ん";
+            romajiBuf.clear();
+        } else if (romajiBuf == L"z" && !outKana.empty() && outKana.back() == L'っ') {
+            outKana.back() = L'々'; // trailing "zz" -> 々 shortcut
+            romajiBuf.clear();
+        } else if (!romajiBuf.empty()) {
+            outKana += romajiBuf;
+            romajiBuf.clear();
+        }
+    }
+
+    void RebuildFromRaw(const std::wstring& rawAscii, std::wstring& outKana, std::wstring& outRomajiBuf,
+                        const std::wstring& punctMode = L"jp", bool preferHalfPeriod = false) const {
+        outKana.clear();
+        outRomajiBuf.clear();
+        for (wchar_t c : rawAscii) {
+            Feed(c, outRomajiBuf, outKana, punctMode, preferHalfPeriod);
+        }
+    }
+
+    // Returns true if ASCII string cleanly converts to pure Hiragana (no leftover ASCII chars)
+    bool ConvertsCleanlyToKana(const std::wstring& ascii, std::wstring& outKana) const {
+        if (ascii.empty()) return false;
+        std::wstring buf;
+        outKana.clear();
+        for (wchar_t c : ascii) {
+            if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || c == L'-')) return false;
+            Feed(c, buf, outKana);
+        }
+        FlushPendingN(buf, outKana);
+        if (outKana.empty()) return false;
+        for (wchar_t c : outKana) {
+            if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z')) return false;
+        }
+        return true;
+    }
+
+    static std::wstring HiraganaToKatakana(const std::wstring& s) {
+        std::wstring out;
+        out.reserve(s.size());
+        for (wchar_t c : s) {
+            if (c >= 0x3041 && c <= 0x3096) out += (wchar_t)(c + 0x60);
+            else out += c;
+        }
+        return out;
+    }
+
+    static std::wstring HiraganaToHalfKatakana(const std::wstring& s) {
+        static const wchar_t* kHalfKataMap[] = {
+            // 0x30A1 (ァ) .. 0x30F4 (ヴ)
+            L"ｧ", L"ｱ", L"ｨ", L"ｲ", L"ｩ", L"ｳ", L"ｪ", L"ｴ", L"ｫ", L"ｵ",
+            L"ｶ", L"ｶﾞ", L"ｷ", L"ｷﾞ", L"ｸ", L"ｸﾞ", L"ｹ", L"ｹﾞ", L"ｺ", L"ｺﾞ",
+            L"ｻ", L"ｻﾞ", L"ｼ", L"ｼﾞ", L"ｽ", L"ｽﾞ", L"ｾ", L"ｾﾞ", L"ｿ", L"ｿﾞ",
+            L"ﾀ", L"ﾀﾞ", L"ﾁ", L"ﾁﾞ", L"ｯ", L"ﾂ", L"ﾂﾞ", L"ﾃ", L"ﾃﾞ", L"ﾄ", L"ﾄﾞ",
+            L"ﾅ", L"ﾆ", L"ﾇ", L"ﾈ", L"ﾉ",
+            L"ﾊ", L"ﾊﾞ", L"ﾊﾟ", L"ﾋ", L"ﾋﾞ", L"ﾋﾟ", L"ﾌ", L"ﾌﾞ", L"ﾌﾟ",
+            L"ﾍ", L"ﾍﾞ", L"ﾍﾟ", L"ﾎ", L"ﾎﾞ", L"ﾎﾟ",
+            L"ﾏ", L"ﾐ", L"ﾑ", L"ﾒ", L"ﾓ",
+            L"ｬ", L"ﾔ", L"ｭ", L"ﾕ", L"ｮ", L"ﾖ",
+            L"ﾗ", L"ﾘ", L"ﾙ", L"ﾚ", L"ﾛ",
+            L"ﾜ", L"ﾜ", L"ｲ", L"ｴ", L"ｦ", L"ﾝ", L"ｳﾞ"
+        };
+        std::wstring out;
+        out.reserve(s.size() * 2);
+        for (wchar_t c : s) {
+            if (c >= 0x3041 && c <= 0x3094) c = (wchar_t)(c + 0x60);
+            if (c >= 0x30A1 && c <= 0x30F4) {
+                out += kHalfKataMap[c - 0x30A1];
+            } else if (c == L'ー') {
+                out += L'ｰ';
+            } else if (c == L'。') {
+                out += L'｡';
+            } else if (c == L'、') {
+                out += L'､';
+            } else if (c == L'「') {
+                out += L'｢';
+            } else if (c == L'」') {
+                out += L'｣';
+            } else if (c == L'・') {
+                out += L'･';
+            } else {
+                out += c;
+            }
+        }
+        return out;
+    }
+
+    static std::wstring CycleAsciiCase(const std::wstring& s, int mode) {
+        std::wstring out;
+        out.reserve(s.size());
+        bool capNext = true;
+        for (wchar_t c : s) {
+            if (mode == 0) {
+                if (c >= L'A' && c <= L'Z') out += (wchar_t)(c - L'A' + L'a');
+                else out += c;
+            } else if (mode == 1) {
+                if (c >= L'a' && c <= L'z') out += (wchar_t)(c - L'a' + L'A');
+                else out += c;
+            } else {
+                if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z')) {
+                    if (capNext) {
+                        out += (c >= L'a' && c <= L'z') ? (wchar_t)(c - L'a' + L'A') : c;
+                        capNext = false;
+                    } else {
+                        out += (c >= L'A' && c <= L'Z') ? (wchar_t)(c - L'A' + L'a') : c;
+                    }
+                } else {
+                    out += c;
+                    if (c == L' ' || c == L'-' || c == L'_') capNext = true;
+                }
+            }
+        }
+        return out;
+    }
+
+    static std::wstring AsciiToFullWidth(const std::wstring& s) {
+        std::wstring out;
+        out.reserve(s.size());
+        for (wchar_t c : s) {
+            if (c >= 0x21 && c <= 0x7E) out += (wchar_t)(c + 0xFEE0);
+            else if (c == L' ') out += 0x3000;
+            else out += c;
+        }
+        return out;
+    }
+
+private:
+    std::unordered_map<std::wstring, std::wstring> _table;
+    std::unordered_set<std::wstring> _prefixes;
+
+    void Add(const wchar_t* r, const wchar_t* k) {
+        std::wstring rs(r);
+        _table[rs] = k;
+        for (size_t i = 1; i < rs.size(); ++i) _prefixes.insert(rs.substr(0, i));
+    }
+
+    bool IsPrefix(const std::wstring& s) const { return _prefixes.find(s) != _prefixes.end(); }
+
+    void InitTable() {
+        Add(L"a", L"あ"); Add(L"i", L"い"); Add(L"u", L"う"); Add(L"e", L"え"); Add(L"o", L"お");
+        Add(L"ka", L"か"); Add(L"ki", L"き"); Add(L"ku", L"く"); Add(L"ke", L"け"); Add(L"ko", L"こ");
+        Add(L"sa", L"さ"); Add(L"si", L"し"); Add(L"shi", L"し"); Add(L"su", L"す"); Add(L"se", L"せ"); Add(L"so", L"そ");
+        Add(L"ta", L"た"); Add(L"ti", L"ち"); Add(L"chi", L"ち"); Add(L"tu", L"つ"); Add(L"tsu", L"つ"); Add(L"te", L"て"); Add(L"to", L"と");
+        Add(L"na", L"な"); Add(L"ni", L"に"); Add(L"nu", L"ぬ"); Add(L"ne", L"ね"); Add(L"no", L"の");
+        Add(L"ha", L"は"); Add(L"hi", L"ひ"); Add(L"hu", L"ふ"); Add(L"fu", L"ふ"); Add(L"he", L"へ"); Add(L"ho", L"ほ");
+        Add(L"ma", L"ま"); Add(L"mi", L"み"); Add(L"mu", L"む"); Add(L"me", L"め"); Add(L"mo", L"も");
+        Add(L"ya", L"や"); Add(L"yu", L"ゆ"); Add(L"yo", L"よ");
+        Add(L"ra", L"ら"); Add(L"ri", L"り"); Add(L"ru", L"る"); Add(L"re", L"れ"); Add(L"ro", L"ろ");
+        Add(L"wa", L"わ"); Add(L"wo", L"を"); Add(L"nn", L"ん"); Add(L"xn", L"ん");
+        Add(L"ga", L"が"); Add(L"gi", L"ぎ"); Add(L"gu", L"ぐ"); Add(L"ge", L"げ"); Add(L"go", L"ご");
+        Add(L"za", L"ざ"); Add(L"zi", L"じ"); Add(L"ji", L"じ"); Add(L"zu", L"ず"); Add(L"ze", L"ぜ"); Add(L"zo", L"ぞ");
+        Add(L"da", L"だ"); Add(L"di", L"ぢ"); Add(L"du", L"づ"); Add(L"de", L"で"); Add(L"do", L"ど");
+        Add(L"ba", L"ば"); Add(L"bi", L"び"); Add(L"bu", L"ぶ"); Add(L"be", L"べ"); Add(L"bo", L"ぼ");
+        Add(L"pa", L"ぱ"); Add(L"pi", L"ぴ"); Add(L"pu", L"ぷ"); Add(L"pe", L"ぺ"); Add(L"po", L"ぽ");
+
+        Add(L"kya", L"きゃ"); Add(L"kyu", L"きゅ"); Add(L"kyo", L"きょ");
+        Add(L"sya", L"しゃ"); Add(L"syu", L"しゅ"); Add(L"syo", L"しょ");
+        Add(L"sha", L"しゃ"); Add(L"shu", L"しゅ"); Add(L"sho", L"しょ"); Add(L"she", L"しぇ");
+        Add(L"tya", L"ちゃ"); Add(L"tyu", L"ちゅ"); Add(L"tyo", L"ちょ");
+        Add(L"cha", L"ちゃ"); Add(L"chu", L"ちゅ"); Add(L"cho", L"ちょ"); Add(L"che", L"ちぇ");
+        Add(L"cya", L"ちゃ"); Add(L"cyu", L"ちゅ"); Add(L"cyo", L"ちょ");
+        Add(L"nya", L"にゃ"); Add(L"nyu", L"にゅ"); Add(L"nyo", L"にょ");
+        Add(L"hya", L"ひゃ"); Add(L"hyu", L"ひゅ"); Add(L"hyo", L"ひょ");
+        Add(L"mya", L"みゃ"); Add(L"myu", L"みゅ"); Add(L"myo", L"みょ");
+        Add(L"rya", L"りゃ"); Add(L"ryu", L"りゅ"); Add(L"ryo", L"りょ");
+        Add(L"gya", L"ぎゃ"); Add(L"gyu", L"ぎゅ"); Add(L"gyo", L"ぎょ");
+        Add(L"zya", L"じゃ"); Add(L"zyu", L"じゅ"); Add(L"zyo", L"じょ");
+        Add(L"ja", L"じゃ"); Add(L"ju", L"じゅ"); Add(L"jo", L"じょ"); Add(L"je", L"じぇ");
+        Add(L"jya", L"じゃ"); Add(L"jyu", L"じゅ"); Add(L"jyo", L"じょ");
+        Add(L"bya", L"びゃ"); Add(L"byu", L"びゅ"); Add(L"byo", L"びょ");
+        Add(L"pya", L"ぴゃ"); Add(L"pyu", L"ぴゅ"); Add(L"pyo", L"ぴょ");
+
+        Add(L"fa", L"ふぁ"); Add(L"fi", L"ふぃ"); Add(L"fe", L"ふぇ"); Add(L"fo", L"ふぉ");
+        Add(L"fwa", L"ふぁ"); Add(L"fwi", L"ふぃ"); Add(L"fwu", L"ふぅ"); Add(L"fwe", L"ふぇ"); Add(L"fwo", L"ふぉ");
+        Add(L"fya", L"ふゃ"); Add(L"fyu", L"ふゅ"); Add(L"fyo", L"ふょ");
+        Add(L"va", L"ゔぁ"); Add(L"vi", L"ゔぃ"); Add(L"vu", L"ゔ"); Add(L"ve", L"ゔぇ"); Add(L"vo", L"ゔぉ");
+        Add(L"vya", L"ゔゃ"); Add(L"vyu", L"ゔゅ"); Add(L"vyo", L"ゔょ");
+        Add(L"wi", L"うぃ"); Add(L"we", L"うぇ"); Add(L"wha", L"うぁ"); Add(L"whi", L"うぃ"); Add(L"whe", L"うぇ"); Add(L"who", L"うぉ");
+        Add(L"wyi", L"ゐ"); Add(L"wye", L"ゑ"); Add(L"ye", L"いぇ"); Add(L"yi", L"い");
+        Add(L"tha", L"てゃ"); Add(L"thi", L"てぃ"); Add(L"thu", L"てゅ"); Add(L"the", L"てぇ"); Add(L"tho", L"てょ");
+        Add(L"dha", L"でゃ"); Add(L"dhi", L"でぃ"); Add(L"dhu", L"でゅ"); Add(L"dhe", L"でぇ"); Add(L"dho", L"でょ");
+        Add(L"twa", L"とぁ"); Add(L"twi", L"とぃ"); Add(L"twu", L"とぅ"); Add(L"twe", L"とぇ"); Add(L"two", L"とぉ");
+        Add(L"dwa", L"どぁ"); Add(L"dwi", L"どぃ"); Add(L"dwu", L"どぅ"); Add(L"dwe", L"どぇ"); Add(L"dwo", L"どぉ");
+        Add(L"tsa", L"つぁ"); Add(L"tsi", L"つぃ"); Add(L"tse", L"つぇ"); Add(L"tso", L"つぉ");
+        Add(L"ca", L"か"); Add(L"ci", L"し"); Add(L"cu", L"く"); Add(L"ce", L"せ"); Add(L"co", L"こ");
+        Add(L"qa", L"くぁ"); Add(L"qi", L"くぃ"); Add(L"qu", L"く"); Add(L"qe", L"くぇ"); Add(L"qo", L"くぉ");
+        Add(L"kwa", L"くぁ"); Add(L"gwa", L"ぐぁ");
+        Add(L"dya", L"ぢゃ"); Add(L"dyi", L"ぢぃ"); Add(L"dyu", L"ぢゅ"); Add(L"dye", L"ぢぇ"); Add(L"dyo", L"ぢょ");
+        Add(L"kyi", L"きぃ"); Add(L"kye", L"きぇ"); Add(L"gyi", L"ぎぃ"); Add(L"gye", L"ぎぇ");
+        Add(L"syi", L"しぃ"); Add(L"sye", L"しぇ"); Add(L"zyi", L"じぃ"); Add(L"zye", L"じぇ");
+        Add(L"jyi", L"じぃ"); Add(L"jye", L"じぇ"); Add(L"tyi", L"ちぃ"); Add(L"tye", L"ちぇ");
+        Add(L"cyi", L"ちぃ"); Add(L"cye", L"ちぇ"); Add(L"nyi", L"にぃ"); Add(L"nye", L"にぇ");
+        Add(L"hyi", L"ひぃ"); Add(L"hye", L"ひぇ"); Add(L"byi", L"びぃ"); Add(L"bye", L"びぇ");
+        Add(L"pyi", L"ぴぃ"); Add(L"pye", L"ぴぇ"); Add(L"myi", L"みぃ"); Add(L"mye", L"みぇ");
+        Add(L"ryi", L"りぃ"); Add(L"rye", L"りぇ");
+
+        Add(L"xa", L"ぁ"); Add(L"xi", L"ぃ"); Add(L"xu", L"ぅ"); Add(L"xe", L"ぇ"); Add(L"xo", L"ぉ");
+        Add(L"la", L"ぁ"); Add(L"li", L"ぃ"); Add(L"lu", L"ぅ"); Add(L"le", L"ぇ"); Add(L"lo", L"ぉ");
+        Add(L"xyi", L"ぃ"); Add(L"lyi", L"ぃ"); Add(L"xye", L"ぇ"); Add(L"lye", L"ぇ");
+        Add(L"xya", L"ゃ"); Add(L"xyu", L"ゅ"); Add(L"xyo", L"ょ");
+        Add(L"lya", L"ゃ"); Add(L"lyu", L"ゅ"); Add(L"lyo", L"ょ");
+        Add(L"xtu", L"っ"); Add(L"xtsu", L"っ"); Add(L"ltu", L"っ"); Add(L"ltsu", L"っ");
+        Add(L"xwa", L"ゎ"); Add(L"lwa", L"ゎ");
+        Add(L"xka", L"ヵ"); Add(L"lka", L"ヵ"); Add(L"xke", L"ヶ"); Add(L"lke", L"ヶ");
+    }
+};
+
+class DictionaryEngine {
+public:
+    DictionaryEngine() {
+        InitFallbackBuiltInDict();
+        InitEnglishDict();
+    }
+
+    ~DictionaryEngine() {
+        ReleaseMsIme();
+    }
+
+    void ReleaseMsIme() {
+        if (_feLang) {
+            _feLang->Close();
+            _feLang->Release();
+            _feLang = nullptr;
+        }
+        _feLangAttempted = false;
+    }
+
+    void EnsureLoaded(HINSTANCE hInst = nullptr) {
+        if (!_systemDictLoaded) {
+            OpenMappedDicts(hInst);
+            _systemDictLoaded = true;
+        }
+        ReloadUserDictIfChanged();
+        ReloadLearningIfChanged();
+    }
+
+    struct LearningStat {
+        int count = 0;
+        int64_t lastTs = 0;
+    };
+
+    void RebuildRankedLearningForReading(const std::wstring& reading) {
+        auto it = _learningStats.find(reading);
+        if (it == _learningStats.end() || it->second.empty()) {
+            _learningDict.erase(reading);
+            return;
+        }
+        int64_t now = (int64_t)std::time(nullptr);
+        struct RankedItem {
+            std::wstring surface;
+            int64_t score;
+            int64_t lastTs;
+        };
+        std::vector<RankedItem> items;
+        items.reserve(it->second.size());
+        for (const auto& kv : it->second) {
+            int64_t ageSec = (now > kv.second.lastTs) ? (now - kv.second.lastTs) : 0;
+            // Recency bonus: up to +8000 for just-picked items, decaying smoothly over 30 days
+            int64_t recencyBonus = 0;
+            if (ageSec < 3600) recencyBonus = 8000;
+            else if (ageSec < 86400) recencyBonus = 5000;
+            else if (ageSec < 86400 * 7) recencyBonus = 2500;
+            else if (ageSec < 86400 * 30) recencyBonus = 1000;
+            // Frequency (count * 10000) + Recency bonus
+            int64_t score = (int64_t)kv.second.count * 10000 + recencyBonus;
+            items.push_back({ kv.first, score, kv.second.lastTs });
+        }
+        // Sort ascending so .rbegin() / .back() is the #1 highest-ranked candidate!
+        std::sort(items.begin(), items.end(), [](const RankedItem& a, const RankedItem& b) {
+            if (a.score != b.score) return a.score < b.score;
+            return a.lastTs < b.lastTs;
+        });
+        if (items.size() > 12) {
+            items.erase(items.begin(), items.begin() + (items.size() - 12));
+        }
+        NoteDynKeyLen(reading.size());
+        auto& vec = _learningDict[reading];
+        vec.clear();
+        vec.reserve(items.size());
+        for (const auto& item : items) vec.push_back(item.surface);
+    }
+
+    // Strict Learning Hygiene Guard: NEVER learn typos, leftover ASCII, symbols, or forced Katakana!
+    static bool IsSafeToLearn(const std::wstring& reading, const std::wstring& surface) {
+        if (reading.size() < 2 || reading.size() > 16) return false;
+        if (surface.empty() || surface.size() > 24 || surface == reading) return false;
+        for (wchar_t c : reading) {
+            if (!((c >= 0x3041 && c <= 0x3096) || c == L'ー')) {
+                return false; // Reject leftover ASCII romaji typos, digits, punctuation, garbled inputs!
+            }
+        }
+        // Reject learning forced Katakana on natural everyday Hiragana words (e.g. ちゃんと->チャント, だから->ダカラ)
+        if (IsNaturalHiraganaWord(reading) && IsPureKatakanaWord(surface) && !HasLoanwordMarker(surface)) {
+            return false;
+        }
+        return true;
+    }
+
+    void RecordLearning(const std::wstring& reading, const std::wstring& surface, const std::wstring& prevContext = L"") {
+        if (!IsSafeToLearn(reading, surface)) return;
+        if (!prevContext.empty() && prevContext.size() <= 16) {
+            NoteDynKeyLen(reading.size());
+            _bigramLearn[prevContext][reading] = surface;
+            if (_bigramLearn.size() > 2048) {
+                _bigramLearn.erase(_bigramLearn.begin());
+            }
+            // Persist 2-word bigram learning to %LOCALAPPDATA%\AddyIME\bigram_learning.tsv
+            std::wstring bpath = SettingsManager::GetBigramLearningPath();
+            HANDLE hb = CreateFileW(bpath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hb != INVALID_HANDLE_VALUE) {
+                std::string bline = SettingsManager::WideToUtf8(prevContext) + "\t" +
+                                    SettingsManager::WideToUtf8(reading) + "\t" +
+                                    SettingsManager::WideToUtf8(surface) + "\n";
+                DWORD bw = 0;
+                WriteFile(hb, bline.c_str(), (DWORD)bline.size(), &bw, nullptr);
+                CloseHandle(hb);
+                WIN32_FILE_ATTRIBUTE_DATA bfad = {};
+                if (GetFileAttributesExW(bpath.c_str(), GetFileExInfoStandard, &bfad)) {
+                    _lastBigramWrite = bfad.ftLastWriteTime;
+                }
+            }
+        }
+        int64_t now = (int64_t)std::time(nullptr);
+        auto& st = _learningStats[reading][surface];
+        st.count += 1;
+        st.lastTs = now;
+        RebuildRankedLearningForReading(reading);
+
+        // Persist to %LOCALAPPDATA%\AddyIME\learning.tsv (4-column format: reading\tsurface\tcount\tunixTs)
+        std::wstring path = SettingsManager::GetLearningPath();
+        HANDLE hFile = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile != INVALID_HANDLE_VALUE) {
+            std::string line = SettingsManager::WideToUtf8(reading) + "\t" + SettingsManager::WideToUtf8(surface) +
+                               "\t1\t" + std::to_string(now) + "\n";
+            DWORD written = 0;
+            WriteFile(hFile, line.c_str(), (DWORD)line.size(), &written, nullptr);
+            CloseHandle(hFile);
+            WIN32_FILE_ATTRIBUTE_DATA fad = {};
+            if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+                _lastLearnWrite = fad.ftLastWriteTime;
+            }
+        }
+    }
+
+    // Auto-Unlearn on Undo (Ctrl+BS): Immediately erases a mistaken commit from memory & disk!
+    void UnlearnEntry(const std::wstring& reading, const std::wstring& surface, const std::wstring& prevContext = L"") {
+        if (reading.empty() || surface.empty()) return;
+        bool changedUni = false;
+        auto sit = _learningStats.find(reading);
+        if (sit != _learningStats.end()) {
+            auto s2 = sit->second.find(surface);
+            if (s2 != sit->second.end()) {
+                if (s2->second.count > 1) {
+                    s2->second.count -= 1;
+                } else {
+                    sit->second.erase(s2);
+                }
+                if (sit->second.empty()) {
+                    _learningStats.erase(sit);
+                    _learningDict.erase(reading);
+                } else {
+                    RebuildRankedLearningForReading(reading);
+                }
+                changedUni = true;
+            }
+        }
+        if (changedUni) {
+            std::wstring path = SettingsManager::GetLearningPath();
+            std::string out;
+            for (const auto& kv : _learningStats) {
+                for (const auto& sv : kv.second) {
+                    out += SettingsManager::WideToUtf8(kv.first) + "\t" +
+                           SettingsManager::WideToUtf8(sv.first) + "\t" +
+                           std::to_string(sv.second.count) + "\t" +
+                           std::to_string(sv.second.lastTs) + "\n";
+                }
+            }
+            HANDLE hFile = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (hFile != INVALID_HANDLE_VALUE) {
+                DWORD written = 0;
+                if (!out.empty()) WriteFile(hFile, out.c_str(), (DWORD)out.size(), &written, nullptr);
+                CloseHandle(hFile);
+                WIN32_FILE_ATTRIBUTE_DATA fad = {};
+                if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) _lastLearnWrite = fad.ftLastWriteTime;
+            }
+        }
+        if (!prevContext.empty()) {
+            auto bit = _bigramLearn.find(prevContext);
+            if (bit != _bigramLearn.end()) {
+                auto brit = bit->second.find(reading);
+                if (brit != bit->second.end() && brit->second == surface) {
+                    bit->second.erase(brit);
+                    if (bit->second.empty()) _bigramLearn.erase(bit);
+                    std::wstring bpath = SettingsManager::GetBigramLearningPath();
+                    std::string bout;
+                    for (const auto& bkv : _bigramLearn) {
+                        for (const auto& rkv : bkv.second) {
+                            bout += SettingsManager::WideToUtf8(bkv.first) + "\t" +
+                                    SettingsManager::WideToUtf8(rkv.first) + "\t" +
+                                    SettingsManager::WideToUtf8(rkv.second) + "\n";
+                        }
+                    }
+                    HANDLE hb = CreateFileW(bpath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                    if (hb != INVALID_HANDLE_VALUE) {
+                        DWORD bw = 0;
+                        if (!bout.empty()) WriteFile(hb, bout.c_str(), (DWORD)bout.size(), &bw, nullptr);
+                        CloseHandle(hb);
+                        WIN32_FILE_ATTRIBUTE_DATA bfad = {};
+                        if (GetFileAttributesExW(bpath.c_str(), GetFileExInfoStandard, &bfad)) _lastBigramWrite = bfad.ftLastWriteTime;
+                    }
+                }
+            }
+        }
+    }
+
+    bool OpenMappedDictsFromPaths(const std::wstring& jpBinPath, const std::wstring& enBinPath,
+                                  const std::wstring& netBinPath = L"", const std::wstring& extraBinPath = L"",
+                                  const std::wstring& lmBinPath = L"", const std::wstring& statBinPath = L"") {
+        bool ok1 = _mappedJp.Open(jpBinPath);
+        bool ok2 = _mappedEn.Open(enBinPath);
+        if (!netBinPath.empty()) _mappedNet.Open(netBinPath);
+        if (!extraBinPath.empty()) _mappedExtra.Open(extraBinPath);
+        if (!lmBinPath.empty()) _mappedLm.Open(lmBinPath);
+        if (!statBinPath.empty()) _mappedStat.Open(statBinPath);
+        _systemDictLoaded = true;
+        return ok1 && ok2;
+    }
+
+    // v1.2.1: statistical whole-sentence model (addy_stat.bin). When the file is absent the engine behaves
+    // exactly like v1.2.0.
+    bool HasStatModel() const { return _mappedStat.IsOpen(); }
+    size_t GetStatWordCount() const { return _mappedStat.IsOpen() ? (size_t)_mappedStat.TokenCount() : 0; }
+    const MappedStatDict& StatModel() const { return _mappedStat; }
+
+    // Words the statistical model does not know but Addy does: user dictionary, learned clauses, curated new words.
+    void CollectStatExtras(const std::wstring& reading, std::vector<StatExtraWord>& out, bool enableLearning = true) const {
+        out.clear();
+        const size_t n = reading.size();
+        const bool hasUser = !_userDict.empty();
+        const bool hasLearn = enableLearning && !_learningDict.empty();
+        std::wstring sub;
+        for (size_t i = 0; i < n; ++i) {
+            if (!StatLattice::IsHiragana(reading[i])) continue;
+            bool trendAlive = true;
+            const size_t maxLen = std::min<size_t>(n - i, std::max<size_t>((hasUser || hasLearn) ? _maxDynKeyLen : 0, 16));
+            for (size_t len = 1; len <= maxLen; ++len) {
+                if (len > 16 && !hasUser && !hasLearn) break;
+                sub.assign(reading, i, len);
+                if (hasUser) {
+                    auto uit = _userDict.find(sub);
+                    if (uit != _userDict.end() && !uit->second.empty()) {
+                        StatExtraWord e;
+                        e.start = i; e.len = len; e.surface = uit->second.back().text;
+                        e.cost = 1500 - (int)len * 500; e.source = StatLattice::SRC_USER;
+                        out.push_back(std::move(e));
+                    }
+                }
+                if (hasLearn && len >= 2) {
+                    auto lit = _learningDict.find(sub);
+                    if (lit != _learningDict.end() && !lit->second.empty()) {
+                        StatExtraWord e;
+                        e.start = i; e.len = len; e.surface = lit->second.back();
+                        e.cost = 2600 - (int)len * 400; e.source = StatLattice::SRC_LEARN;
+                        out.push_back(std::move(e));
+                    }
+                }
+                if (len >= 2 && trendAlive) {
+                    const auto* te = AddyTrending::FindEx(std::wstring_view(reading.data() + i, len), trendAlive);
+                    if (te && !te->ambiguous) {
+                        std::wstring prim(te->primary);
+                        if (!prim.empty() && !IsSymbolOnly(prim) && !HasSymbolChar(prim)) {
+                            // Skip when the model already knows this very word (it then has a real cost and POS).
+                            bool known = false;
+                            uint32_t cnt = 0;
+                            const AddyStatToken* toks = _mappedStat.Lookup(sub, cnt);
+                            for (uint32_t k = 0; k < cnt && !known; ++k) known = (_mappedStat.Surface(toks[k]) == prim);
+                            if (!known) {
+                                StatExtraWord e;
+                                e.start = i; e.len = len; e.surface = std::move(prim);
+                                e.cost = 4300 - (int)std::min<size_t>(len, 8) * 150; e.source = StatLattice::SRC_EXTRA;
+                                out.push_back(std::move(e));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Tunables of the statistical engine integration (public so the simulator can sweep them).
+    struct StatTuning {
+        // MS-IME 併用: a region where MS-IME's rendering costs at least this much more than the model's own best
+        // path is replaced by the model's rendering. (1 << 30 = never override MS-IME.)
+        int overrideMargin = 1 << 30;
+        bool overrideUnreachable = false; // also override when the model cannot produce MS-IME's rendering at all
+        bool hintWhenMsUnknown = false;   // give the model's rendering to clauses MS-IME returned no text for
+        bool singleClauseHint = true;     // hint even when the whole reading is one clause
+        // Known weak spots of the model, where MS-IME keeps its rendering whatever the margin:
+        bool keepMsMoreKanji = true;      // the model wrote fewer kanji (会った -> あった, お願いします -> おねがいします)
+        bool keepMsInflected = true;      // the model chose a bare kanji noun for MS-IME's inflected word (買いたい -> 解体)
+        bool keepMsNoDigit = true;        // the model introduced Arabic digits (四月 -> 4月)
+        int filterBypassMargin = 1 << 30; // from this margin on the three filters above no longer protect the base
+        bool keepBaseDigits = true;       // the base wrote Arabic digits, the model Kanji numerals (10分 -> 十分): keep
+        // Extra margin required when the two renderings are the same words in the same places and only the spelling
+        // of a homophone differs (引く / 弾く): there the margin is nothing but the word-frequency prior.
+        int swapExtraMargin = 0;
+        bool useCollocations = true;      // rule G41: the collocation table decides between homophones
+        // bit 1: the partner word may stand anywhere earlier in the sentence (not only next to the clause);
+        // bit 2: anywhere later (measured: no effect, off).
+        int collocationTopic = 1;
+        // ある / ない / なる / する / いる as the partner do not replace one Kanji word by another (地震が|あり -> 自信が).
+        bool collocationLightGuard = true;
+        // MS-IME off (or MS-IME gave nothing): Addy's own lattice stays the base and the model overrides the regions
+        // whose rendering costs at least overrideMarginAddy more than its own; false = the model alone decides.
+        bool addyBase = true;
+        int overrideMarginAddy = 500;     // 30,400-sentence sim, MS-IME off: 200 - 1500 measured, DEV best at 500
+        bool addyFilters = false;         // apply the weak-spot filters to Addy's own lattice too (measured: worse)
+        // Words Addy's lattice chose because of the word before them are not overridden:
+        // bit 1 = contextual-homophone table (ギターを|弾く, 薬が|効く), bit 2 = LM bigram.
+        // (bit 1: no change on the 30,400-sentence sim, 9 legacy test sentences restored; bit 2: slightly worse.)
+        int lockContextWords = 1;
+        // The whole reading is ONE word of Addy's own lattice (a single-word conversion, no sentence context):
+        // 0 = the model may replace it like any other region, 1 = not when the model does not know Addy's word at
+        // all (くろーど -> Claude, かーそる -> Cursor stay), 2 = never (single words exactly as in v1.2.0).
+        int singleWordPolicy = 1;
+        // The same for both bases at clause level: the contextual-homophone table, given the previous clause, names
+        // exactly the base's rendering of a clause (音楽を|聴く, ギターを|弾く).
+        bool lockContextClauses = true;
+        // Addy's lattice took a Kanji spelling from its curated LM and the model only prefers the Kana notation of the
+        // same word (夜ご飯 -> 夜ごはん, 何か -> なにか, 気付か -> 気づか): keep Addy's, below notationBypassMargin.
+        // Measured: off. It also keeps Addy's mistakes that look the same (母似合った vs 母にあった): -98 sentences on the
+        // 30,400-sentence sim for 7 legacy test sentences.
+        bool keepCuratedNotation = false;
+        int notationBypassMargin = 1 << 30;
+        // A rendering of Addy's own lattice that the model cannot produce at all (行な割れました, もうに取と) is replaced:
+        // 57 sentences fixed, none broken on the 30,400-sentence sim.
+        bool overrideUnreachableAddy = true;
+        // MS-IME 併用, three-way arbitration: M = MS-IME's rendering, A = what Addy alone would write (its own lattice
+        // corrected by the model, the MS-IME-off result), S = the model's best path. Regions are cut where M's and A's
+        // clause boundaries coincide; in a region where the two differ, A replaces M when
+        //   A is the model's own best rendering there and M costs at least triMarginAgree more, or
+        //   A is not the model's best, but M costs at least triMarginOwn more than A.
+        // (1 << 30 = that rule is off; all off = MS-IME's rendering always stays, as in v1.2.0.)
+        // Measured on the DEV sample (5,949 sentences, MS-IME on, base 5,821): agree >= 0 / 300 / 600 / 1000 / 1500
+        // alone = 5,872 / 5,871 / 5,865 / 5,845 / 5,842; all rules together (300 / 300 / 600) = 5,887; with the
+        // final collocation table, the particle guard and agree >= 200 = 5,896.
+        int triMarginAgree = 200;
+        int triMarginOwn = 300;
+        // The same as triMarginAgree for a region where the model had to correct Addy's own lattice first and that
+        // lattice differed from MS-IME too (all three differ: only the model stands behind A).
+        int triMarginStat = 600;
+        // M cannot be produced by the model at all (ヒャッキン, 頼長先): bit 1 = replace by an A that Addy's own lattice
+        // and the model agree on, bit 2 = by an A of Addy's own that the model can produce, bit 4 = by an A the model
+        // corrected.
+        int triUnreachable = 5;
+        // Weak-spot filters for the three-way rule: bit 1 = A has fewer Kanji than M, bit 2 = A is a bare Kanji noun
+        // where M is inflected, bit 4 = A introduces Arabic digits.
+        int triFilters = 7;
+        // From this margin on the filters no longer protect MS-IME's rendering (後妻確認 -> ご再確認, 午前|中二 -> 午前中に).
+        int triFilterBypass = 3000;
+        // A's region holds a word Addy's lattice chose from its contextual-homophone / curated phrase tables
+        // (歯医者に|行く): replace M whatever the margin (0 = off, 1 = on).
+        int triTrustContext = 1;
+        // M and A write the same text but A cuts it into more clauses (きんようびはいけない / きんようびは|いけない):
+        // take A's clauses, so that the per-clause rules and the collocation table see the words (0 = off, 1 = on).
+        int triResegment = 1;
+        // A reads the は (or the ら of たら) that ends one of MS-IME's clauses as the first kana of the next word
+        // (お寺は|混んでいた -> お寺|運んでいた, 昨日は|医者に -> 昨日|歯医者に, 行ったら|医者に -> 行った|来社に):
+        // MS-IME's reading stays.
+        bool triKeepParticle = true;
+    } statTuning;
+
+    // v1.2.3 experiment switches by name (simulator only: ADDY_TUNE). Returns false for an unknown name.
+    std::unordered_map<std::wstring, int> tuneExtra;
+    bool SetTuneByName(const std::wstring& name, int value) { tuneExtra[name] = value; return true; }
+    int Tune(const wchar_t* name, int dflt) const {
+        if (tuneExtra.empty()) return dflt;
+        auto it = tuneExtra.find(name);
+        return it == tuneExtra.end() ? dflt : it->second;
+    }
+
+    // 2 -> 二, 10 -> 十, 25 -> 二十五, 120 -> 百二十 (each run of ASCII / full-width digits, up to 4 digits).
+    static std::wstring DigitsToKanjiNumerals(const std::wstring& text) {
+        auto digit = [](wchar_t c) { return (c >= L'0' && c <= L'9') ? c - L'0' : ((c >= 0xFF10 && c <= 0xFF19) ? c - 0xFF10 : -1); };
+        static const wchar_t kNum[] = L"〇一二三四五六七八九";
+        static const wchar_t kUnit[] = {0, L'十', L'百', L'千'};
+        std::wstring out;
+        for (size_t i = 0; i < text.size();) {
+            if (digit(text[i]) < 0) { out.push_back(text[i++]); continue; }
+            size_t j = i;
+            while (j < text.size() && digit(text[j]) >= 0) ++j;
+            const size_t len = j - i;
+            if (len > 4 || (len > 1 && digit(text[i]) == 0)) {
+                for (size_t k = i; k < j; ++k) out.push_back(kNum[digit(text[k])]);
+            } else if (len == 1) {
+                out.push_back(kNum[digit(text[i])]);
+            } else {
+                for (size_t k = i; k < j; ++k) {
+                    const int d = digit(text[k]);
+                    const size_t pos = j - 1 - k;
+                    if (d == 0) continue;
+                    if (!(d == 1 && pos > 0)) out.push_back(kNum[d]);
+                    if (pos > 0) out.push_back(kUnit[pos]);
+                }
+            }
+            i = j;
+        }
+        return out;
+    }
+
+    struct StatArbRecord { std::wstring reading, ms, stat; int margin = 0; bool usedStat = false; char kind = 'X'; };
+    std::vector<StatArbRecord> statArbLog; // filled per SegmentIntoClauses() call when statArbLogOn
+    bool statArbLogOn = false;
+    // Three-way log: one record per region where MS-IME and Addy's own result differ.
+    struct TriRecord { std::wstring reading, ms, addy, stat; int marginMs = 0, marginAddy = 0; bool usedAddy = false; char why = '-'; bool addyCtx = false; };
+    std::vector<TriRecord> triLog;
+    bool triLogOn = false;
+
+    // MS-IME 併用: reconcile MS-IME's clause list with the statistical engine's path. The reading is cut into
+    // regions at positions where both agree on a word boundary; inside a region whose two renderings differ,
+    // the model scores MS-IME's rendering (ConstrainedCost) and replaces it when it is clearly worse.
+    //   `threshold` = minimum cost margin for the model to win (MS-IME and Addy's own lattice have their own).
+    void ArbitrateMsWithStat(const std::wstring& reading, std::vector<std::wstring>& msClauses,
+                             std::vector<std::wstring>& msSurf, const StatResult& stat, const StatLattice& lat,
+                             int threshold, bool weakSpotFilters, bool overrideUnreachable,
+                             const std::vector<char>* locked = nullptr, const std::vector<char>* curated = nullptr,
+                             std::vector<char>* replacedOut = nullptr) {
+        if (statArbLogOn) statArbLog.clear();
+        const size_t n = reading.size();
+        if (replacedOut) replacedOut->assign(n + 1, 0);
+        if (msClauses.size() != msSurf.size() || stat.words.empty()) return;
+        std::vector<char> msCut(n + 1, 0), wordCut(n + 1, 0), segCut(n + 1, 0);
+        size_t p = 0;
+        msCut[0] = 1;
+        for (const auto& c : msClauses) { p += c.size(); if (p > n) return; msCut[p] = 1; }
+        if (p != n) return;
+        for (const auto& w : stat.words) { if (w.end > n) return; wordCut[w.start] = 1; wordCut[w.end] = 1; }
+        for (const auto& s : stat.segments) { if (s.end > n) return; segCut[s.start] = 1; segCut[s.end] = 1; }
+
+        std::vector<std::wstring> outClauses, outSurf;
+        size_t ci = 0, wi = 0, a = 0;
+        bool changed = false;
+        while (a < n) {
+            size_t b = a + 1;
+            while (b < n && !(msCut[b] && wordCut[b])) ++b;
+            const size_t ciStart = ci, wiStart = wi;
+            std::wstring M, S;
+            bool mKnown = true;
+            for (size_t pos = a; ci < msClauses.size() && pos < b; ++ci) {
+                if (msSurf[ci].empty()) mKnown = false; else M += msSurf[ci];
+                pos += msClauses[ci].size();
+            }
+            for (; wi < stat.words.size() && stat.words[wi].end <= b; ++wi) S += stat.words[wi].surface;
+
+            bool useStat = false;
+            int margin = 0;
+            // How the two renderings differ, as the model sees it:
+            //   'X' different word boundaries (運動か|伊野尾|弁当 vs 運動会|の|お弁当) - a structural disagreement
+            //   'H' the same boundaries, another part of speech somewhere (道|だった vs どう|だった)
+            //   'P' the same boundaries and parts of speech (引く vs 弾く): the margin is the bare word-frequency prior
+            char kind = 'X';
+            if (!mKnown) {
+                useStat = statTuning.hintWhenMsUnknown;
+                margin = -2;
+            } else if (M != S) {
+                StatResult basePath;
+                int cc = lat.ConstrainedCost(a, b, M, &basePath);
+                bool digitMisread = false;
+                if (cc >= StatLattice::kInf && statTuning.keepBaseDigits && Tune(L"digitRecheck", 1)) {
+                    // v1.2.3: the base wrote Arabic digits (the model has no digit tokens, so that counts as
+                    // unreachable) where the model reads no number at all (読み進めるの2時間がかかった /
+                    // 読み進めるのに時間がかかった): score the base with Kanji numerals instead.
+                    auto isD = [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= 0xFF10 && c <= 0xFF19); };
+                    bool dM = false, numS = false;
+                    for (wchar_t c : M) if (isD(c)) { dM = true; break; }
+                    for (wchar_t c : S) if (isD(c) || std::wstring_view(L"〇一二三四五六七八九十百千").find(c) != std::wstring_view::npos) { numS = true; break; }
+                    // v1.2.7 (num127): also when the model reads a number there too, as long as the two differ in
+                    // more than the numerals' notation (1時間や済ませる / 一時間休ませる, もうさん10分 / もう三十分).
+                    const bool num127 = dM && numS && Tune(L"num127", 1) != 0 && DigitsToKanjiNumerals(M) != S;
+                    if ((dM && !numS) || num127) {
+                        const std::wstring M2 = DigitsToKanjiNumerals(M);
+                        basePath = StatResult();
+                        const int cc2 = lat.ConstrainedCost(a, b, M2, &basePath);
+                        if (cc2 < StatLattice::kInf) { cc = cc2; digitMisread = true; }
+                    }
+                }
+                if (cc >= StatLattice::kInf) { margin = -1; useStat = overrideUnreachable; }
+                else {
+                    margin = cc - lat.BestCost();
+                    size_t bi = 0;
+                    while (bi < basePath.words.size() && basePath.words[bi].start < a) ++bi;
+                    bool sameCuts = true, samePos = true;
+                    size_t k = wiStart;
+                    for (; k < wi; ++k, ++bi) {
+                        if (bi >= basePath.words.size()) { sameCuts = false; break; }
+                        const StatWord& x = basePath.words[bi];
+                        const StatWord& y = stat.words[k];
+                        if (x.start != y.start || x.end != y.end) { sameCuts = false; break; }
+                        if (x.lid != y.lid || x.rid != y.rid) samePos = false;
+                    }
+                    if (sameCuts && (bi < basePath.words.size() && basePath.words[bi].start < b)) sameCuts = false;
+                    kind = !sameCuts ? 'X' : (samePos ? 'P' : 'H');
+                    int need = threshold;
+                    if (kind == 'P' && statTuning.swapExtraMargin > 0) need = (threshold >= (1 << 29)) ? threshold : threshold + statTuning.swapExtraMargin;
+                    // v1.2.3: 毎月に十五日 / 十二月に十九日: Addy's lattice read the 二 of 二十… as the particle に.
+                    if (locked && need > 0 && M.size() == S.size()) {
+                        const size_t q = M.find(L"に十");
+                        if (q != std::wstring::npos && S.compare(q, 2, L"二十") == 0) need = 0;
+                    }
+                    if (digitMisread) need = Tune(L"digitMargin", need);
+                    // v1.2.7 (seg127): Addy's own lattice read a particle the model has here as part of a content word
+                    // (フェスで|走らない / は|知らない, 妹|似合いました / に|会いました, 本山で / 本屋|まで): the model's
+                    // part-of-speech connections are the better judge of such a boundary, so a smaller margin suffices.
+                    if (locked && kind == 'X' && need > 0 && Tune(L"seg127", 1) != 0) {
+                        const int partNeed = Tune(L"partNeed", 150);
+                        bool absorbed = false;
+                        for (size_t k = wiStart; k < wi && !absorbed; ++k) {
+                            const StatWord& w = stat.words[k];
+                            if (_mappedStat.GroupOf(w.lid) != MappedStatDict::G_PARTICLE || w.surface.empty()) continue;
+                            // Case / topic particles only (not の / も / とも: 来月|の見に, 月曜|とも供養 - the model's own
+                            // weak spots).
+                            static constexpr std::wstring_view kCase[] = {L"は", L"が", L"を", L"に", L"へ", L"まで", L"から", L"より"};
+                            bool caseP = false;
+                            for (auto cp : kCase) if (w.surface == cp) { caseP = true; break; }
+                            if (!caseP) continue;
+                            if (M.find(w.surface) == std::wstring::npos) absorbed = true;
+                        }
+                        if (absorbed && partNeed < need) need = partNeed;
+                    }
+                    // v1.2.7 (seg127): the sentence ends right after an object (…を|はる): Addy's bare Kanji noun (春)
+                    // leaves the を without a predicate; the model's verb (貼る) is taken from a smaller margin.
+                    if (locked && b == n && a >= 1 && reading[a - 1] == L'を' && wi > wiStart && Tune(L"seg127", 1) != 0) {
+                        bool bare = !M.empty();
+                        for (wchar_t c : M) if (!((c >= 0x4E00 && c <= 0x9FFF) || c == L'々')) { bare = false; break; }
+                        const uint16_t lastLid = stat.words[wi - 1].lid;
+                        const uint8_t lastG = _mappedStat.GroupOf(lastLid);
+                        const bool pred = lastG == MappedStatDict::G_VERB || lastG == MappedStatDict::G_AUX ||
+                                          lastG == MappedStatDict::G_VERB_SUFFIX || lastG == MappedStatDict::G_VERB_DEP;
+                        if (bare && pred) need = std::min(need, Tune(L"objNeed", 0));
+                    }
+                    useStat = margin >= need;
+                }
+                // A word the base chose because of the word before it (ギターを|弾く) stays.
+                if (useStat && locked) {
+                    for (size_t pos = a; pos < b && pos < locked->size(); ++pos) {
+                        if ((*locked)[pos]) { useStat = false; kind = 'L'; break; }
+                    }
+                }
+                // The contextual-homophone table agrees with the base about a clause in this region (音楽を|聴く).
+                if (useStat && statTuning.lockContextClauses) {
+                    std::wstring ctxSurf;
+                    for (size_t k = ciStart; k < ci && useStat; ++k) {
+                        if (k == 0 || msSurf[k].empty() || msSurf[k - 1].empty()) continue;
+                        ctxSurf.clear();
+                        if (LookupContextualHomophone(msSurf[k - 1], msClauses[k], ctxSurf) && ctxSurf == msSurf[k]) {
+                            useStat = false; kind = 'L';
+                        }
+                    }
+                }
+                // Notation only: the base spells a word in Kanji where the model writes Kana (夜ご飯 / 夜ごはん,
+                // 何か / なにか, 気付か / 気づか), and the base's spelling comes from Addy's curated LM.
+                if (useStat && curated && margin >= 0 && margin < statTuning.notationBypassMargin) {
+                    size_t pre = 0;
+                    while (pre < M.size() && pre < S.size() && M[pre] == S[pre]) ++pre;
+                    size_t suf = 0;
+                    while (suf + pre < M.size() && suf + pre < S.size() && M[M.size() - 1 - suf] == S[S.size() - 1 - suf]) ++suf;
+                    std::wstring_view mm = std::wstring_view(M).substr(pre, M.size() - pre - suf);
+                    std::wstring_view ms = std::wstring_view(S).substr(pre, S.size() - pre - suf);
+                    auto allHira = [](std::wstring_view t) {
+                        if (t.empty()) return false;
+                        for (wchar_t c : t) if (!(c >= 0x3041 && c <= 0x3096)) return false;
+                        return true;
+                    };
+                    auto allKanji = [](std::wstring_view t) {
+                        if (t.empty()) return false;
+                        for (wchar_t c : t) if (!((c >= 0x4E00 && c <= 0x9FFF) || c == L'々')) return false;
+                        return true;
+                    };
+                    // (Only Kanji -> Kana. The other direction, Addy's Kana -> the model's Kanji, is mostly Addy having
+                    //  left a word unconverted: keeping it cost 1.4 points on the 30,400-sentence sim.)
+                    if (allKanji(mm) && allHira(ms)) {
+                        for (size_t pos = a; pos < b && pos < curated->size(); ++pos) {
+                            if ((*curated)[pos]) { useStat = false; kind = 'N'; break; }
+                        }
+                    }
+                }
+                // v1.2.3: Addy's own lattice wrote a verb in Kanji (あと十分で着く, トラックがまだ着かない, コンビニに寄る)
+                // and the model only prefers the same verb in Hiragana (つく, つかない, よる): its bare word-frequency
+                // prior, which the many auxiliary uses of つく / よる / おく inflate. The Kanji stays.
+                if (useStat && locked && kind == 'P' && margin >= 0 && margin < Tune(L"verbKanaMargin", 3000)) {
+                    size_t pre = 0;
+                    while (pre < M.size() && pre < S.size() && M[pre] == S[pre]) ++pre;
+                    size_t suf = 0;
+                    while (suf + pre < M.size() && suf + pre < S.size() && M[M.size() - 1 - suf] == S[S.size() - 1 - suf]) ++suf;
+                    const std::wstring_view mm = std::wstring_view(M).substr(pre, M.size() - pre - suf);
+                    const std::wstring_view ms = std::wstring_view(S).substr(pre, S.size() - pre - suf);
+                    bool kanjiToKana = !mm.empty() && !ms.empty() && mm.size() <= 2;
+                    for (wchar_t c : mm) if (!((c >= 0x4E00 && c <= 0x9FFF) || c == L'々')) kanjiToKana = false;
+                    for (wchar_t c : ms) if (!(c >= 0x3041 && c <= 0x3096)) kanjiToKana = false;
+                    // Only after に / で / へ / と, a condition (上れば, 着いたら, 行って) or an adverb (まだ, もうすぐ): after
+                    // が / も / a bare noun the Hiragana is usually right (シミがついた, 傷もついていた, 既読つかない).
+                    const wchar_t before = pre > 0 ? M[pre - 1] : (a > 0 ? reading[a - 1] : 0);
+                    if (std::wstring_view(L"にでへとばらてだぐ").find(before) == std::wstring_view::npos || before == 0) kanjiToKana = false;
+                    if (kanjiToKana) {
+                        // the model's word that holds the differing characters must be an independent verb, one of
+                        // those the model un-converts wrongly (着く, 寄る, 置く, 会う, 鳴る); never the particle について.
+                        static constexpr std::wstring_view kVerbs = L"着寄置会鳴";
+                        bool plainVerb = mm.size() == 1 && kVerbs.find(mm[0]) != std::wstring_view::npos &&
+                                         S.compare(pre, 3, L"ついて") != 0;
+                        size_t off = 0;
+                        for (size_t k = wiStart; k < wi && plainVerb; ++k) {
+                            const size_t len = stat.words[k].surface.size();
+                            if (pre < off + len) {
+                                if (!(stat.words[k].lid >= 577 && stat.words[k].lid <= 856)) plainVerb = false;
+                                break;
+                            }
+                            off += len;
+                        }
+                        if (plainVerb) { useStat = false; kind = 'V'; }
+                    }
+                }
+                // Numerals: the base wrote Arabic digits (10分, 6時) where the model writes Kanji numerals (十分, 六時).
+                // That is a notation choice, not an error; the base keeps it (the model has no digit tokens at all,
+                // so such a rendering usually counts as unreachable: margin -1).
+                if (useStat && statTuning.keepBaseDigits) {
+                    auto isD = [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= 0xFF10 && c <= 0xFF19); };
+                    bool dM = false, dS = false;
+                    for (wchar_t c : M) if (isD(c)) { dM = true; break; }
+                    for (wchar_t c : S) if (isD(c)) { dS = true; break; }
+                    if (dM && !dS && !digitMisread) useStat = false;
+                }
+                // The weak-spot filters stop applying once the base rendering is far outside what the model accepts.
+                if (useStat && weakSpotFilters && margin >= 0 && margin < statTuning.filterBypassMargin) {
+                    auto isK = [](wchar_t c) { return (c >= 0x4E00 && c <= 0x9FFF) || c == L'々'; };
+                    auto isH = [](wchar_t c) { return c >= 0x3041 && c <= 0x3096; };
+                    auto isD = [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= 0xFF10 && c <= 0xFF19); };
+                    size_t kM = 0, kS = 0;
+                    bool dM = false, dS = false, hS = false;
+                    for (wchar_t c : M) { if (isK(c)) ++kM; if (isD(c)) dM = true; }
+                    for (wchar_t c : S) { if (isK(c)) ++kS; if (isD(c)) dS = true; if (isH(c)) hS = true; }
+                    if (statTuning.keepMsMoreKanji && kS < kM) useStat = false;
+                    if (statTuning.keepMsInflected && !hS && kS > 0 && !M.empty() && isH(M.back()) && kM > 0) useStat = false;
+                    if (statTuning.keepMsNoDigit && dS && !dM) useStat = false;
+                }
+            }
+            if (statArbLogOn && (!mKnown || M != S)) {
+                StatArbRecord r;
+                r.reading = reading.substr(a, b - a); r.ms = mKnown ? M : std::wstring(L"?"); r.stat = S;
+                r.margin = margin; r.usedStat = useStat; r.kind = kind;
+                statArbLog.push_back(std::move(r));
+            }
+            if (useStat && wi > wiStart) {
+                changed = true;
+                if (replacedOut) for (size_t pos = a; pos < b; ++pos) (*replacedOut)[pos] = 1;
+                std::wstring cr, cs;
+                for (size_t k = wiStart; k < wi; ++k) {
+                    cr.append(reading, stat.words[k].start, stat.words[k].end - stat.words[k].start);
+                    cs += stat.words[k].surface;
+                    if (segCut[stat.words[k].end] || k + 1 == wi) {
+                        outClauses.push_back(std::move(cr)); outSurf.push_back(std::move(cs));
+                        cr.clear(); cs.clear();
+                    }
+                }
+            } else {
+                for (size_t k = ciStart; k < ci; ++k) { outClauses.push_back(msClauses[k]); outSurf.push_back(msSurf[k]); }
+            }
+            a = b;
+        }
+        if (changed) { msClauses.swap(outClauses); msSurf.swap(outSurf); }
+    }
+
+    // Whole-sentence statistical conversion: best path + clause segmentation. `lat` stays valid for
+    // ConstrainedCost() queries about the same reading.
+    bool StatDecode(const std::wstring& reading, StatResult& out, StatLattice& lat, bool enableLearning = true) const {
+        if (!_mappedStat.IsOpen() || reading.empty() || reading.size() > StatLattice::kMaxReading) return false;
+        std::vector<StatExtraWord> extras;
+        CollectStatExtras(reading, extras, enableLearning);
+        // v1.2.7 (ADDY_TUNE seg127=0 turns them all off): see StatLattice::omitPen / omitNN / counterVerb.
+        if (Tune(L"seg127", 1) != 0) {
+            lat.omitPen = Tune(L"omitPen", 1000);
+            lat.omitMask = Tune(L"omitMask", 1);
+            lat.omitNN = Tune(L"omitNN", 0);
+            lat.counterVerb = Tune(L"counterVerb", 1500);
+            // ... only right after a numeral phrase NumberPhrase.h is sure of (ごめん|きをつける is no 五面).
+            if (lat.counterVerb) {
+                lat.numEnd.assign(reading.size() + 1, 0);
+                for (const auto& ph : AddyNum::FindNumberPhrases(reading)) if (ph.end <= reading.size()) lat.numEnd[ph.end] = 1;
+            }
+        }
+        if (!lat.Build(_mappedStat, reading, extras)) return false;
+        return lat.Best(out);
+    }
+
+    size_t GetLmEntryCount() const {
+        return _mappedLm.IsOpen() ? (size_t)_mappedLm.TotalCount() : 0;
+    }
+
+    size_t GetNetDictWordCount() const {
+        return _mappedNet.IsOpen() ? (size_t)_mappedNet.TotalEntries() : 0;
+    }
+
+    size_t GetExtraDictWordCount() const {
+        return _mappedExtra.IsOpen() ? (size_t)_mappedExtra.TotalEntries() : 0;
+    }
+
+    bool HasSystemWord(const std::wstring& reading) const {
+        if (_mappedJp.IsOpen() && _mappedJp.Contains(reading)) return true;
+        if (_mappedNet.IsOpen() && _mappedNet.Contains(reading)) return true;
+        if (_mappedExtra.IsOpen() && _mappedExtra.Contains(reading)) return true;
+        return _systemDict.find(reading) != _systemDict.end();
+    }
+
+    bool HasUserWord(const std::wstring& reading, const std::wstring& rawAscii) {
+        ReloadUserDictIfChanged();
+        if (!rawAscii.empty() && _userKeyDict.find(ToLower(rawAscii)) != _userKeyDict.end()) return true;
+        if (!reading.empty() && _userDict.find(reading) != _userDict.end()) return true;
+        if (!rawAscii.empty() && _userDict.find(rawAscii) != _userDict.end()) return true;
+        return false;
+    }
+
+    bool IsEnglishWord(const std::wstring& word) const {
+        if (word.empty()) return false;
+        std::wstring lower = ToLower(word);
+        if (_mappedEn.IsOpen()) {
+            std::string ascii;
+            ascii.reserve(lower.size());
+            for (wchar_t c : lower) {
+                if (c >= L'a' && c <= L'z') ascii.push_back((char)c);
+                else return false;
+            }
+            if (_mappedEn.ContainsLowerAscii(ascii)) return true;
+        }
+        return _englishWords.find(lower) != _englishWords.end();
+    }
+
+    bool IsLikelyEnglish(const std::wstring& rawAscii) const {
+        if (rawAscii.empty()) return false;
+
+        bool hasUpper = false;
+        bool hasDigitOrSym = false;
+        std::wstring lower = ToLower(rawAscii);
+
+        for (wchar_t c : rawAscii) {
+            if (c >= L'A' && c <= L'Z') hasUpper = true;
+            else if ((c >= L'0' && c <= L'9') || c == L'_' || c == L'@' || c == L':') hasDigitOrSym = true;
+        }
+
+        if (hasUpper) return true;
+        if (hasDigitOrSym) {
+            // Do NOT treat mixed digit+Japanese romaji (e.g. "1gatsu", "2026nen", "kyouha3ji") or math ("1+2=") as English!
+            bool hasMathOp = (rawAscii.find(L'=') != std::wstring::npos || rawAscii.find(L'+') != std::wstring::npos ||
+                              rawAscii.find(L'*') != std::wstring::npos || rawAscii.find(L'(') != std::wstring::npos);
+            if (hasMathOp) return false;
+            std::wstring lettersOnly;
+            for (wchar_t c : lower) {
+                if (c >= L'a' && c <= L'z') lettersOnly += c;
+            }
+            if (!lettersOnly.empty() && !IsEnglishWord(lettersOnly)) {
+                std::wstring tmpK;
+                if (_romajiHelper.ConvertsCleanlyToKana(lettersOnly, tmpK) && !tmpK.empty()) {
+                    return false; // e.g. 1gatsu, 2026nen, kyouha3ji -> Japanese with half-width digits!
+                }
+            }
+            return true;
+        }
+
+        // Avoid misclassifying short lowercase Japanese romaji as English
+        std::wstring cleanKana;
+        // pre.13 sim r3: "kimurasann,henshinga..." (romaji with a comma typed for 、) is Japanese, not English.
+        std::wstring lowerNoPunct;
+        for (wchar_t c : lower) {
+            if (c != L',' && c != L'.' && c != L'!' && c != L'?') lowerNoPunct += c;
+        }
+        bool isCleanKana = !lowerNoPunct.empty() && _romajiHelper.ConvertsCleanlyToKana(lowerNoPunct, cleanKana);
+        if (isCleanKana) {
+            if (lower.size() <= 2) return false;
+            if (HasSystemWord(cleanKana) || _userDict.find(cleanKana) != _userDict.end()) {
+                return false;
+            }
+        }
+
+        if (IsEnglishWord(lower)) return true;
+
+        // pre.13 sim: lowercase input that converts cleanly to kana and is not itself an English word is
+        // Japanese romaji. The cluster heuristics below ("ing", "ment", "ness") otherwise misfire on
+        // ordinary sentences such as "henshingaosoku..." / "komentoarigatou..." / "chokinga...".
+        if (isCleanKana) return false;
+
+        // Non-Japanese English patterns
+        if (lower.find(L'q') != std::wstring::npos) return true;
+        for (size_t i = 0; i < lower.size(); ++i) {
+            if (lower[i] == L'c' && i + 1 < lower.size()) {
+                wchar_t nxt = lower[i + 1];
+                if (nxt != L'h' && nxt != L'y' && nxt != L'c') return true;
+            }
+        }
+        static const wchar_t* kEnglishClusters[] = {
+            L"th", L"ph", L"gh", L"ck", L"wh", L"str", L"spr", L"scr",
+            L"pl", L"pr", L"tr", L"dr", L"cr", L"br", L"fr", L"gr",
+            L"bl", L"cl", L"fl", L"gl", L"sl", L"sp", L"st", L"sk", L"sw",
+            L"tion", L"ment", L"ness", L"able", L"ible", L"ing", L"ight", L"ould", L"ious", L"eous"
+        };
+        if (lower.size() >= 3) {
+            for (const wchar_t* pat : kEnglishClusters) {
+                if (lower.find(pat) != std::wstring::npos) return true;
+            }
+        }
+        return false;
+    }
+
+    // Canonical IT / brand casing helper for natural English display in mixed EN+JP sentences
+    static std::wstring GetCanonicalEnglishCase(const std::wstring& word) {
+        std::wstring lower = ToLower(word);
+        static const std::unordered_map<std::wstring, std::wstring> kBrandMap = {
+            { L"google", L"Google" }, { L"github", L"GitHub" }, { L"iphone", L"iPhone" },
+            { L"ipad", L"iPad" }, { L"macos", L"macOS" }, { L"ios", L"iOS" },
+            { L"windows", L"Windows" }, { L"python", L"Python" }, { L"javascript", L"JavaScript" },
+            { L"typescript", L"TypeScript" }, { L"vscode", L"VSCode" }, { L"chatgpt", L"ChatGPT" },
+            { L"openai", L"OpenAI" }, { L"youtube", L"YouTube" }, { L"twitter", L"Twitter" },
+            { L"discord", L"Discord" }, { L"docker", L"Docker" }, { L"linux", L"Linux" },
+            { L"android", L"Android" }, { L"chrome", L"Chrome" }, { L"gemini", L"Gemini" },
+            { L"claude", L"Claude" }, { L"react", L"React" }, { L"rust", L"Rust" },
+            { L"swift", L"Swift" }, { L"kotlin", L"Kotlin" }, { L"java", L"Java" },
+            { L"html", L"HTML" }, { L"css", L"CSS" }, { L"sql", L"SQL" },
+            { L"json", L"JSON" }, { L"xml", L"XML" }, { L"yaml", L"YAML" },
+            { L"api", L"API" }, { L"url", L"URL" }, { L"ime", L"IME" },
+            { L"sdk", L"SDK" }, { L"ide", L"IDE" }, { L"cli", L"CLI" },
+            { L"gui", L"GUI" }, { L"llm", L"LLM" }, { L"mcp", L"MCP" },
+            { L"cpu", L"CPU" }, { L"gpu", L"GPU" }, { L"ram", L"RAM" },
+            { L"ssd", L"SSD" }, { L"usb", L"USB" }, { L"http", L"HTTP" },
+            { L"https", L"HTTPS" }, { L"ssh", L"SSH" }, { L"git", L"Git" },
+            { L"aws", L"AWS" }, { L"gcp", L"GCP" }, { L"ai", L"AI" }, { L"pc", L"PC" },
+            { L"addy", L"Addy" }, { L"excel", L"Excel" }, { L"slack", L"Slack" },
+            { L"notion", L"Notion" }, { L"figma", L"Figma" }, { L"zoom", L"Zoom" },
+            { L"line", L"LINE" }, { L"nvidia", L"NVIDIA" }, { L"apple", L"Apple" }
+        };
+        auto it = kBrandMap.find(lower);
+        if (it != kBrandMap.end()) return it->second;
+        return word;
+    }
+
+    // Mozc-style Viterbi DP Lattice: global unigram + POS-transition cost minimization!
+    // Simultaneously finds optimal clause segmentation AND kanji conversion (honoring UserDict & Learning inside sentences!).
+    struct ViterbiNode {
+        size_t start = 0;
+        size_t end = 0;
+        std::wstring reading;
+        std::wstring surface;
+        int kind = 0; // 0=BOS, 1=UserOrLearn, 2=Content, 3=Particle, 4=Aux, 5=Unknown
+        // v1.2.1: where the word came from: 1 = contextual-homophone table / curated phrase collocation
+        // (ギターを|弾く), 2 = LM bigram, 4 = pre-trained LM unigram, 8 = buzzword dictionary (Claude, アルハラ),
+        // 16 = net dictionary. Used when the statistical model wants to replace Addy's rendering
+        // (DictionaryEngine::ArbitrateMsWithStat, StatTuning::lockContextWords).
+        uint8_t ctx = 0;
+    };
+
+    // Mozc / azooKey-inspired branch-free 8-state POS Connection Cost Matrix (L1 cache resident!)
+    // States: 0=BOS, 1=UserOrLearn, 2=Noun, 3=Particle, 4=Aux, 5=Unknown, 6=VerbAdj, 7=Prefix
+    static inline int ViterbiTransitionCost(int prevKind, int nextKind) {
+        static constexpr int kTrans[8][8] = {
+            // to:  BOS  Usr  Noun Part Aux  Unk  Verb Pref
+            /*BOS */ {  0,   0,   0, 600, 450,   0,   0, -20 },
+            /*Usr */ { 60, 180, 180,-140,-120,  60,  80, 120 },
+            /*Noun*/ { 60, 180, 180,-145,-115,  60,  70, 140 },
+            /*Part*/ { 60,-110,-110, 480,  40,  60,-150, -80 },
+            /*Aux */ { 60,  60,  60, -40, -60,  60,  20,  60 },
+            /*Unk */ { 60,  60,  60,  40,  40, 220,  60,  60 },
+            /*Verb*/ { 60, 120, 110, -80,-165,  60, 120, 120 },
+            /*Pref*/ { 60,-130,-160, 320, 320, 120, -40, 200 }
+        };
+        if ((unsigned)prevKind < 8u && (unsigned)nextKind < 8u) {
+            return kTrans[prevKind][nextKind];
+        }
+        return 60;
+    }
+
+    static bool IsPureKatakanaWord(const std::wstring& s) {
+        if (s.empty()) return false;
+        for (wchar_t c : s) {
+            if (!((c >= 0x30A1 && c <= 0x30FA) || c == 0x30FC)) return false;
+        }
+        return true;
+    }
+
+    static bool HasLoanwordMarker(const std::wstring& s) {
+        for (wchar_t c : s) {
+            if (c == 0x30FC || c == L'ァ' || c == L'ィ' || c == L'ゥ' || c == L'ェ' || c == L'ォ' ||
+                c == L'ャ' || c == L'ュ' || c == L'ョ' || c == L'ッ' || c == L'ヴ') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool HasKanjiChar(const std::wstring& s) {
+        for (wchar_t c : s) {
+            if (c >= 0x4E00 && c <= 0x9FFF) return true;
+        }
+        return false;
+    }
+
+    static bool IsNaturalHiraganaWord(const std::wstring& s) {
+        static const std::unordered_set<std::wstring> kNaturalHira = {
+            L"これ", L"それ", L"あれ", L"どれ", L"この", L"その", L"あの", L"どの",
+            L"ここ", L"そこ", L"あそこ", L"どこ", L"こと", L"もの", L"ため", L"とき",
+            L"して", L"した", L"する", L"され", L"せず", L"です", L"ます", L"ない",
+            L"ある", L"いる", L"なる", L"くる", L"きた", L"きて",
+            L"よう", L"ように", L"ような", L"なく", L"なくて", L"なくても",
+            L"でき", L"できる", L"できた", L"できない", L"ください",
+            L"ありがとう", L"ありがとうございます", L"おはよう", L"おはようございます",
+            L"よろしく", L"よろしくお願いします", L"すみません", L"ごめんなさい",
+            L"から", L"まで", L"より", L"ので", L"のに", L"けど", L"けれど",
+            L"だけ", L"しか", L"など", L"かも", L"って", L"でも", L"しかし",
+            L"また", L"まだ", L"もう", L"とても", L"すごく", L"かなり", L"ちょっと",
+            L"たぶん", L"きっと", L"やはり", L"やっぱり", L"もし", L"なぜ", L"どう",
+            L"いつか", L"なのか", L"ようか", L"そうか", L"かな", L"かも", L"だろう",
+            L"ことは", L"ことが", L"ことを", L"いいかな", L"これが", L"それが", L"あれが",
+            L"これを", L"それを", L"これに", L"それに", L"これで", L"それで",
+            L"あるから", L"ないから", L"いるから", L"するから", L"なるから", L"くるから",
+            L"んだ", L"してんだ", L"そうなんだ", L"そうなん", L"そうなの", L"だいぶ",
+            L"とか", L"やつ", L"しやすい", L"しにくい", L"んだけど", L"んだけどな",
+            L"だけど", L"だけどな", L"んだよ", L"んだね", L"んだよね", L"んだけどね",
+            L"っていう", L"かもしれない", L"ついてた", L"あったら", L"ほしい",
+            L"わからん", L"わかん", L"という", L"そっか", L"どうだった", L"そうだし",
+            L"できたもの", L"とかとの", L"した",
+            L"ちゃんと", L"そろそろ", L"とりあえず", L"ちなみに", L"もちろん", L"なるほど",
+            L"せっかく", L"わざわざ", L"いきなり", L"いろいろ", L"なかなか", L"みんな",
+            L"かわいい", L"すごい", L"やばい", L"だから", L"なのに", L"けれども",
+            L"つまり", L"たとえば", L"とにかく", L"むしろ", L"おそらく", L"ぜひ",
+            L"まず", L"すぐ", L"もうすぐ", L"さっき", L"ずっと", L"もっと", L"やっと",
+            L"しっかり", L"ゆっくり", L"はっきり", L"ぴったり", L"すっかり", L"びっくり",
+            L"うっかり", L"だんだん", L"どんどん", L"ますます", L"いよいよ", L"わざと",
+            L"あえて", L"せめて", L"はず", L"わけ", L"つもり", L"ところ", L"みたい",
+            L"らしい", L"くらい", L"ぐらい", L"ほど", L"まま", L"ほう", L"べき",
+            L"やめて", L"やめた", L"やめる", L"やめよう", L"やめておこう",
+            L"うまく", L"うまくいかない", L"あれば", L"なければ", L"できれば", L"すれば",
+            L"めちゃくちゃ", L"めっちゃ", L"あんまり", L"あまり", L"ほとんど", L"ぜんぜん", L"まったく",
+            // pre.13 sim (1000-sentence virtual typing): function phrases that were forced to Katakana/ateji
+            L"ごめん", L"ごめんね", L"してる", L"してるよ", L"してるね", L"してた", L"どこか", L"ですが",
+            L"します", L"しました", L"しません", L"あります", L"ありました", L"ありません", L"ございます",
+            L"いいな", L"いいね", L"いいよ", L"ほうが", L"ほうがいい", L"おめでとう", L"おめでとうございます",
+            L"ひどい", L"おかしい", L"いらない", L"いけない", L"なんとか", L"ごろごろ", L"ついて"
+        };
+        return kNaturalHira.count(s) > 0;
+    }
+
+    static const std::unordered_map<std::wstring, std::wstring>& FrequentTopTable() {
+        static const std::unordered_map<std::wstring, std::wstring> kFreqTop = {
+            { L"きょう", L"今日" }, { L"あした", L"明日" }, { L"きのう", L"昨日" },
+            { L"はやく", L"早く" }, { L"はやくして", L"早くして" }, { L"はやい", L"早い" }, { L"おそい", L"遅い" },
+            { L"かける", L"かける" }, { L"いく", L"行く" }, { L"みる", L"見る" },
+            { L"きく", L"聞く" }, { L"かく", L"書く" }, { L"よむ", L"読む" },
+            { L"たべる", L"食べる" }, { L"のむ", L"飲む" }, { L"つかう", L"使う" },
+            { L"つくる", L"作る" }, { L"なおす", L"直す" }, { L"おくる", L"送る" },
+            { L"かえる", L"帰る" }, { L"おわる", L"終わる" }, { L"はじめる", L"始める" },
+            { L"とじる", L"閉じる" }, { L"ひらく", L"開く" }, { L"わかる", L"分かる" },
+            { L"おもう", L"思う" }, { L"しる", L"知る" }, { L"いう", L"言う" },
+            { L"はなす", L"話す" }, { L"もつ", L"持つ" }, { L"とる", L"取る" },
+            { L"だす", L"出す" }, { L"いれる", L"入れる" }, { L"でる", L"出る" },
+            { L"はいる", L"入る" }, { L"まつ", L"待つ" }, { L"あう", L"会う" },
+            { L"かう", L"買う" }, { L"さがす", L"探す" }, { L"みつける", L"見つける" },
+            { L"おぼえる", L"覚える" }, { L"わすれる", L"忘れる" }, { L"かんがえる", L"考える" },
+            { L"きめる", L"決める" }, { L"うごく", L"動く" }, { L"とまる", L"止まる" },
+            { L"はしる", L"走る" }, { L"あるく", L"歩く" }, { L"わたし", L"私" },
+            { L"たかい", L"高い" }, { L"やすい", L"安い" }, { L"おおきい", L"大きい" },
+            { L"ちいさい", L"小さい" }, { L"ながい", L"長い" }, { L"みじかい", L"短い" },
+            { L"あたらしい", L"新しい" }, { L"ふるい", L"古い" }, { L"わるい", L"悪い" },
+            { L"ほんとう", L"本当" }, { L"だいじょうぶ", L"大丈夫" }, { L"おつかれ", L"お疲れ" },
+            { L"かくにん", L"確認" }, { L"しゅうせい", L"修正" }, { L"ついか", L"追加" },
+            { L"さくじょ", L"削除" }, { L"こうしん", L"更新" }, { L"せってい", L"設定" },
+            { L"へんかん", L"変換" }, { L"ひょうじ", L"表示" }, { L"にゅうりょく", L"入力" },
+            { L"ほぞん", L"保存" }, { L"じかん", L"時間" }, { L"もんだい", L"問題" },
+            { L"かいけつ", L"解決" }, { L"たいおう", L"対応" }, { L"れんらく", L"連絡" },
+            { L"ほうこく", L"報告" }, { L"そうだん", L"相談" }, { L"しつもん", L"質問" },
+            { L"せつめい", L"説明" }, { L"りかい", L"理解" }, { L"よてい", L"予定" },
+            { L"じゅんび", L"準備" }, { L"かんりょう", L"完了" }, { L"しゅうりょう", L"終了" },
+            { L"かいし", L"開始" }, { L"へんこう", L"変更" }, { L"いどう", L"移動" },
+            { L"せいど", L"精度" }, { L"りゅうこうご", L"流行語" }, { L"ねっとようご", L"ネット用語" },
+            { L"よるごはん", L"夜ご飯" }, { L"あさごはん", L"朝ご飯" }, { L"ひるごはん", L"昼ご飯" },
+            { L"たのしい", L"楽しい" }, { L"おもしろい", L"面白い" }, { L"うれしい", L"嬉しい" },
+            { L"かなしい", L"悲しい" }, { L"おおい", L"多い" }, { L"すくない", L"少ない" },
+            { L"こめ", L"米" }, { L"まる", L"丸" }, { L"ほし", L"星" }, { L"はし", L"橋" },
+            { L"ふる", L"降る" }, { L"ふった", L"降った" }, { L"すいた", L"空いた" },
+            { L"かわいた", L"渇いた" }, { L"ついた", L"着いた" }, { L"わたる", L"渡る" },
+            { L"はいしん", L"配信" }, { L"ばんごはん", L"晩ご飯" }, { L"いってきます", L"行ってきます" },
+            { L"きる", L"切る" }, { L"みがく", L"磨く" }, { L"はな", L"花" },
+            { L"いち", L"一" }, { L"さん", L"さん" }, { L"はち", L"八" }, { L"きゅう", L"急" },
+            { L"ろく", L"六" }, { L"なな", L"七" }, { L"ぜろ", L"ゼロ" },
+            { L"あげて", L"上げて" }, { L"あげる", L"上げる" }, { L"かえて", L"変えて" },
+            { L"つづけて", L"続けて" }, { L"つけて", L"付けて" }, { L"さいしん", L"最新" },
+            { L"ちゅう", L"中" }, { L"ないよう", L"内容" }, { L"えんじん", L"エンジン" },
+            { L"さぶ", L"サブ" }, { L"りゅうしつ", L"流出" }, { L"はけん", L"派遣" },
+            { L"すてちゃった", L"捨てちゃった" }, { L"すてて", L"捨てて" }, { L"すてる", L"捨てる" },
+            { L"けして", L"消して" }, { L"かんがえる", L"考える" }, { L"しごと", L"仕事" },
+            { L"かいぎょう", L"改行" }, { L"ていじ", L"提示" },
+            { L"えいご", L"英語" }, { L"にほんご", L"日本語" },
+            { L"ちゅうごくご", L"中国語" }, { L"かんこくご", L"韓国語" },
+            { L"いたい", L"痛い" }, { L"でた", L"出た" }, { L"たおれた", L"倒れた" }, { L"たおれる", L"倒れる" },
+            { L"せき", L"席" }, { L"びる", L"ビル" }, { L"はくしゅ", L"拍手" },
+            { L"やま", L"山" }, { L"こおり", L"氷" }, { L"あな", L"穴" },
+            { L"こうほしゃ", L"候補者" }, { L"てき", L"敵" },
+            { L"たいせつ", L"大切" }, { L"たいせつな", L"大切な" },
+            { L"じゅうような", L"重要な" }, { L"ひつような", L"必要な" }, { L"かんたんな", L"簡単な" }
+        };
+        return kFreqTop;
+    }
+
+    static bool LookupFrequentTopOverride(const std::wstring& reading, std::wstring& outSurf) {
+        const auto& kFreqTop = FrequentTopTable();
+        auto it = kFreqTop.find(reading);
+        if (it != kFreqTop.end()) {
+            outSurf = it->second;
+            return true;
+        }
+        return false;
+    }
+
+    static const std::unordered_map<std::wstring, std::wstring>& FrequentPhraseTable() {
+        static const std::unordered_map<std::wstring, std::wstring> kPhrases = {
+            { L"かみをきる", L"髪を切る" }, { L"かみにかく", L"紙に書く" }, { L"かみをとかす", L"髪をとかす" },
+            { L"しゃしんをとる", L"写真を撮る" }, { L"どうがをとる", L"動画を撮る" }, { L"めもをとる", L"メモを取る" },
+            { L"きゅうけいをとる", L"休憩を取る" }, { L"れんらくをとる", L"連絡を取る" }, { L"よやくをとる", L"予約を取る" },
+            { L"はをみがく", L"歯を磨く" }, { L"かおをあらう", L"顔を洗う" }, { L"てをあらう", L"手を洗う" },
+            { L"てをはなす", L"手を離す" }, { L"てをはなした", L"手を離した" }, { L"てをつなぐ", L"手をつなぐ" },
+            { L"えをかく", L"絵を描く" }, { L"えをかいた", L"絵を描いた" }, { L"めをとじる", L"目を閉じる" },
+            { L"はしをわたる", L"橋を渡る" }, { L"はしでたべる", L"箸で食べる" }, { L"はしによる", L"端に寄る" },
+            { L"あめがふる", L"雨が降る" }, { L"あめをなめる", L"飴を舐める" }, { L"ゆきがふる", L"雪が降る" },
+            { L"おなかがすいた", L"お腹が空いた" }, { L"のどがかわいた", L"喉が渇いた" },
+            { L"えきについた", L"駅に着いた" }, { L"いえについた", L"家に着いた" }, { L"おふろにはいる", L"お風呂に入る" },
+            { L"しゃわーをあびる", L"シャワーを浴びる" }, { L"またあした", L"また明日" }, { L"またあしたね", L"また明日ね" },
+            { L"いってきます", L"行ってきます" }, { L"いってらっしゃい", L"行ってらっしゃい" },
+            { L"めんげんはいしん", L"メン限配信" }, { L"めがさめる", L"目が覚める" }, { L"めをあける", L"目を開ける" },
+            { L"めがでる", L"芽が出る" }, { L"きがつく", L"気がつく" }, { L"きをつける", L"気を付ける" },
+            { L"きをつかう", L"気を遣う" }, { L"ひをつける", L"火をつける" },
+            { L"てがいたい", L"手が痛い" }, { L"はがいたい", L"歯が痛い" }, { L"いがいたい", L"胃が痛い" },
+            { L"たいせつな", L"大切な" }, { L"じゅうような", L"重要な" }, { L"ひつような", L"必要な" },
+            { L"きにする", L"気にする" }, { L"きにいる", L"気に入る" }, { L"きをきる", L"木を切る" },
+            { L"くつをはく", L"靴を履く" }, { L"ふくをきる", L"服を着る" }, { L"めがねをかける", L"眼鏡をかける" },
+            { L"かぎをしめる", L"鍵を閉める" }, { L"まどをあける", L"窓を開ける" }, { L"まどをしめる", L"窓を閉める" },
+            { L"どあをしめる", L"ドアを閉める" }, { L"どあをあける", L"ドアを開ける" },
+            { L"でんきをつける", L"電気をつける" }, { L"でんきをけす", L"電気を消す" },
+            { L"おゆをわかす", L"お湯を沸かす" }, { L"ごはんをたく", L"ご飯を炊く" }, { L"さらをあらう", L"皿を洗う" },
+            { L"かいものにいく", L"買い物に行く" }, { L"さんぽにいく", L"散歩に行く" },
+            { L"ほんをかえす", L"本を返す" }, { L"ほんをよむ", L"本を読む" },
+            { L"おかねをおろす", L"お金を下ろす" }, { L"おかねをはらう", L"お金を払う" }, { L"おかねがかかる", L"お金がかかる" },
+            { L"じかんがかかる", L"時間がかかる" }, { L"じかんがない", L"時間がない" },
+            { L"きっぷをかう", L"切符を買う" }, { L"でんしゃにのる", L"電車に乗る" }, { L"ばすにのる", L"バスに乗る" },
+            { L"みちをきく", L"道を聞く" }, { L"なまえをよぶ", L"名前を呼ぶ" },
+            { L"うそをつく", L"嘘をつく" }, { L"おれいをいう", L"お礼を言う" },
+            { L"はなしをきく", L"話を聞く" }, { L"おんがくをきく", L"音楽を聴く" }, { L"きょくをきく", L"曲を聴く" },
+            { L"ぴあのをひく", L"ピアノを弾く" }, { L"ぎたーをひく", L"ギターを弾く" },
+            { L"こえをかける", L"声をかける" }, { L"でんわをかける", L"電話をかける" }, { L"めーるをおくる", L"メールを送る" },
+            { L"かぜをひく", L"風邪を引く" }, { L"かぜをなおす", L"風邪を治す" }, { L"かぜがなおった", L"風邪が治った" },
+            { L"びょうきをなおす", L"病気を治す" }, { L"けがをなおす", L"怪我を治す" },
+            { L"くすりをのむ", L"薬を飲む" }, { L"みずをのむ", L"水を飲む" },
+            { L"ねつをはかる", L"熱を測る" }, { L"けがをする", L"怪我をする" }, { L"まるをつける", L"丸をつける" },
+            { L"もんだいをとく", L"問題を解く" }, { L"ごかいをとく", L"誤解を解く" },
+            { L"えいがをみる", L"映画を観る" }, { L"びょういんでみる", L"病院で診る" },
+            { L"いがいとおいしい", L"意外とおいしい" }, { L"それいがい", L"それ以外" },
+            { L"あさおきる", L"朝起きる" }, { L"よるねる", L"夜寝る" },
+            { L"しごとをする", L"仕事をする" }, { L"しごとがおわる", L"仕事が終わる" },
+            { L"べんきょうをする", L"勉強をする" }, { L"うんどうをする", L"運動をする" },
+            { L"りょうりをつくる", L"料理を作る" }, { L"そうじをする", L"掃除をする" }, { L"せんたくをする", L"洗濯をする" },
+            { L"しようか", L"しようか" }, { L"みようか", L"見ようか" },
+            { L"いこうか", L"行こうか" }, { L"かえろうか", L"帰ろうか" },
+            { L"やろうか", L"やろうか" }, { L"たべようか", L"食べようか" },
+            { L"するやつ", L"するやつ" }, { L"するやつを", L"するやつを" },
+            { L"ことはできる", L"ことはできる" }, { L"おもうんだけどな", L"思うんだけどな" },
+            { L"とかとの", L"とかとの" }, { L"してんだ", L"してんだ" },
+            { L"そうなんだ", L"そうなんだ" }, { L"せいどをあげて", L"精度を上げて" },
+            { L"せいどをあげる", L"精度を上げる" }, { L"すてちゃった", L"捨てちゃった" },
+            { L"やっちゃった", L"やっちゃった" }, { L"わすれちゃった", L"忘れちゃった" },
+            { L"たべちゃった", L"食べちゃった" }, { L"ねちゃった", L"寝ちゃった" },
+            { L"やってみる", L"やってみる" }, { L"みてみる", L"見てみる" },
+            { L"つかってみる", L"使ってみる" }, { L"つかいやすい", L"使いやすい" },
+            { L"わかりやすい", L"分かりやすい" }, { L"みやすい", L"見やすい" },
+            { L"やりにくい", L"やりにくい" }, { L"すごすぎる", L"すごすぎる" },
+            { L"やばすぎる", L"やばすぎる" }, { L"たかすぎる", L"高すぎる" },
+            { L"はやすぎる", L"早すぎる" }, { L"おもしろすぎる", L"面白すぎる" },
+            { L"かもしれない", L"かもしれない" }, { L"かもしれません", L"かもしれません" },
+            { L"だとおもいます", L"だと思います" },
+            // High-frequency inflected verbs & adjectives (prevents awkward stem+aux splits in Viterbi!)
+            { L"おいしかった", L"美味しかった" }, { L"たのしかった", L"楽しかった" },
+            { L"うれしかった", L"嬉しかった" }, { L"かなしかった", L"悲しかった" },
+            { L"おもしろかった", L"面白かった" }, { L"むずかしかった", L"難しかった" },
+            { L"すごかった", L"すごかった" }, { L"はやかった", L"早かった" },
+            { L"おそかった", L"遅かった" }, { L"たかかった", L"高かった" },
+            { L"やすかった", L"安かった" }, { L"おおきかった", L"大きかった" },
+            { L"ちいさかった", L"小さかった" }, { L"ながかった", L"長かった" },
+            { L"みじかかった", L"短かった" }, { L"あたらしかった", L"新しかった" },
+            { L"たべたい", L"食べたい" }, { L"のみたい", L"飲みたい" },
+            { L"いきたい", L"行きたい" }, { L"ききたい", L"聞きたい" },
+            { L"つかいたい", L"使いたい" }, { L"つくりたい", L"作りたい" },
+            { L"かいたい", L"買いたい" }, { L"たべない", L"食べない" },
+            { L"のまない", L"飲まない" }, { L"いかない", L"行かない" },
+            { L"みない", L"見ない" }, { L"きかない", L"聞かない" },
+            { L"つかわない", L"使わない" }, { L"つくらない", L"作らない" },
+            { L"かわない", L"買わない" }, { L"いけなかった", L"行けなかった" },
+            { L"できなかった", L"できなかった" }, { L"わからなかった", L"分からなかった" },
+            { L"たべられた", L"食べられた" }, { L"つかえた", L"使えた" },
+            { L"つくれた", L"作れた" }, { L"おぼえてる", L"覚えてる" },
+            { L"わすれてた", L"忘れてた" }, { L"かんがえてる", L"考えてる" },
+            { L"がんばって", L"頑張って" }, { L"がんばります", L"頑張ります" },
+            { L"がんばった", L"頑張った" }, { L"がんばろう", L"頑張ろう" }
+        };
+        return kPhrases;
+    }
+
+    // Sorted key list of FrequentPhraseTable() for O(log N) common-prefix liveness checks (built once).
+    static bool FrequentPhraseHasPrefix(std::wstring_view prefix) {
+        static const std::vector<std::wstring> kSortedKeys = [] {
+            std::vector<std::wstring> v;
+            v.reserve(FrequentPhraseTable().size());
+            for (const auto& kv : FrequentPhraseTable()) v.push_back(kv.first);
+            std::sort(v.begin(), v.end());
+            return v;
+        }();
+        auto it = std::lower_bound(kSortedKeys.begin(), kSortedKeys.end(), prefix,
+            [](const std::wstring& k, std::wstring_view q) { return std::wstring_view(k) < q; });
+        return it != kSortedKeys.end() && it->size() >= prefix.size() &&
+               it->compare(0, prefix.size(), prefix.data(), prefix.size()) == 0;
+    }
+
+    // Longest key in FrequentTopTable() (lattice pruning must never cut below this length).
+    static size_t FrequentTopMaxKeyLen() {
+        static const size_t kMax = [] {
+            size_t m = 0;
+            for (const auto& kv : FrequentTopTable()) m = std::max(m, kv.first.size());
+            return m;
+        }();
+        return kMax;
+    }
+
+    static bool LookupFrequentPhrase(const std::wstring& reading, std::wstring& outSurf) {
+        const auto& kPhrases = FrequentPhraseTable();
+        auto it = kPhrases.find(reading);
+        if (it != kPhrases.end()) {
+            outSurf = it->second;
+            return true;
+        }
+        return false;
+    }
+
+    // Preceding-context homophone disambiguator (ATOK / Mozc style contextual ranking!)
+    static bool LookupContextualHomophone(const std::wstring& prevSurface, const std::wstring& reading, std::wstring& outSurf) {
+        if (prevSurface.empty() || reading.empty()) return false;
+        // v1.2.0-pre.13: O(log N) gate — only readings that appear in the rule chain below can ever match,
+        // so skip the ~70-branch string-compare chain for every other lattice substring.
+        static constexpr std::wstring_view kCtxHomophoneReadings[] = {
+            L"あう", L"あけた", L"あける", L"あげた", L"あげて", L"あげる", L"あたたかい", L"あたたかかった",
+            L"あった", L"あつい", L"あつかった", L"いれた", L"いれる", L"うった", L"うって", L"うつ",
+            L"うつった", L"うつる", L"うまい", L"うまれた", L"うまれる", L"おくった", L"おくる", L"おさめた",
+            L"おさめる", L"おした", L"おす", L"かいた", L"かいて", L"かえした", L"かえす", L"かえた",
+            L"かえる", L"かく", L"かけた", L"かける", L"かたい", L"かたかった", L"かわった", L"かわる",
+            L"きいた", L"きいて", L"きく", L"きった", L"きて", L"きる", L"くむ", L"くんだ",
+            L"こえた", L"こえる", L"さがした", L"さがす", L"さげた", L"さげて", L"さげる", L"さした",
+            L"さす", L"さめた", L"さめる", L"しぼった", L"しぼる", L"しめた", L"しめる", L"すすめた",
+            L"すすめる", L"せめた", L"せめる", L"そなえた", L"そなえる", L"たえた", L"たえる", L"たたかう",
+            L"たたかった", L"たった", L"たつ", L"ついた", L"ついだ", L"つかう", L"つかった", L"つく",
+            L"つくった", L"つくる", L"つぐ", L"つとめた", L"つとめる", L"つむ", L"つんだ", L"といた",
+            L"とく", L"とけた", L"とける", L"とじた", L"とじる", L"とった", L"とって", L"とまった",
+            L"とまる", L"とめた", L"とめる", L"とる", L"ないた", L"なおした", L"なおして", L"なおす",
+            L"なおった", L"なおる", L"なく", L"のせた", L"のせる", L"のった", L"のばした", L"のばす",
+            L"のびた", L"のびる", L"のぼった", L"のぼる", L"のむ", L"のる", L"のんだ", L"はいた",
+            L"はかった", L"はかる", L"はく", L"はった", L"はなした", L"はなす", L"はやい", L"はやかった",
+            L"はやく", L"はやくなった", L"はる", L"ひいた", L"ひいて", L"ひく", L"ひらいた", L"ひらく",
+            L"ほった", L"ほる", L"まいた", L"まく", L"みた", L"みる", L"やさしい", L"やさしかった",
+            L"やめた", L"やめる", L"わいた", L"わかれた", L"わかれる", L"わく",
+        };
+        if (!std::binary_search(std::begin(kCtxHomophoneReadings), std::end(kCtxHomophoneReadings), std::wstring_view(reading))) return false;
+        auto endsWithAny = [&](std::initializer_list<const wchar_t*> suffixes) -> bool {
+            for (const wchar_t* s : suffixes) {
+                size_t slen = wcslen(s);
+                if (prevSurface.size() >= slen &&
+                    prevSurface.compare(prevSurface.size() - slen, slen, s) == 0) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        if (reading == L"きく" || reading == L"きいた" || reading == L"きいて") {
+            if (endsWithAny({ L"音楽を", L"曲を", L"歌を", L"ラジオを", L"CDを", L"ライブを" })) {
+                outSurf = (reading == L"きく") ? L"聴く" : (reading == L"きいた" ? L"聴いた" : L"聴いて");
+                return true;
+            }
+            if (endsWithAny({ L"話を", L"声を", L"質問を", L"意見を", L"道を", L"理由を" })) {
+                outSurf = (reading == L"きく") ? L"聞く" : (reading == L"きいた" ? L"聞いた" : L"聞いて");
+                return true;
+            }
+            if (endsWithAny({ L"薬が", L"ブレーキが", L"冷房が", L"エアコンが", L"ワサビが", L"スパイスが" })) {
+                outSurf = (reading == L"きく") ? L"効く" : (reading == L"きいた" ? L"効いた" : L"効いて");
+                return true;
+            }
+            if (endsWithAny({ L"気が", L"融通が", L"小回りが" })) {
+                outSurf = (reading == L"きく") ? L"利く" : (reading == L"きいた" ? L"利いた" : L"利いて");
+                return true;
+            }
+        } else if (reading == L"きる" || reading == L"きった" || reading == L"きて") {
+            if (endsWithAny({ L"服を", L"シャツを", L"コートを", L"上着を", L"スーツを", L"着物を", L"パジャマを" })) {
+                outSurf = (reading == L"きる") ? L"着る" : (reading == L"きった" ? L"着た" : L"着て");
+                return true;
+            }
+            if (endsWithAny({ L"髪を", L"紙を", L"肉を", L"野菜を", L"木を", L"電話を", L"電源を" })) {
+                outSurf = (reading == L"きる") ? L"切る" : (reading == L"きった" ? L"切った" : L"切って");
+                return true;
+            }
+        } else if (reading == L"とる" || reading == L"とった" || reading == L"とって") {
+            if (endsWithAny({ L"写真を", L"動画を", L"スクショを", L"映像を", L"映画を", L"カメラで" })) {
+                outSurf = (reading == L"とる") ? L"撮る" : (reading == L"とった" ? L"撮った" : L"撮って");
+                return true;
+            }
+            if (endsWithAny({ L"メモを", L"休憩を", L"連絡を", L"予約を", L"席を", L"休みを", L"バランスを", L"アンケートを" })) {
+                outSurf = (reading == L"とる") ? L"取る" : (reading == L"とった" ? L"取った" : L"取って");
+                return true;
+            }
+            if (endsWithAny({ L"栄養を", L"カロリーを", L"水分を", L"ビタミンを", L"塩分を" })) {
+                outSurf = (reading == L"とる") ? L"摂る" : (reading == L"とった" ? L"摂った" : L"摂って");
+                return true;
+            }
+            if (endsWithAny({ L"音声を", L"歌を", L"声を", L"ナレーションを" })) {
+                outSurf = (reading == L"とる") ? L"録る" : (reading == L"とった" ? L"録った" : L"録って");
+                return true;
+            }
+            if (endsWithAny({ L"人材を", L"新人を", L"多数決を" })) {
+                outSurf = (reading == L"とる") ? L"採る" : (reading == L"とった" ? L"採った" : L"採って");
+                return true;
+            }
+        } else if (reading == L"ひく" || reading == L"ひいた" || reading == L"ひいて") {
+            if (endsWithAny({ L"ピアノを", L"ギターを", L"ベースを", L"バイオリンを", L"楽器を" })) {
+                outSurf = (reading == L"ひく") ? L"弾く" : (reading == L"ひいた" ? L"弾いた" : L"弾いて");
+                return true;
+            }
+            if (endsWithAny({ L"風邪を", L"辞書を", L"線を", L"くじを", L"カードを" })) {
+                outSurf = (reading == L"ひく") ? L"引く" : (reading == L"ひいた" ? L"引いた" : L"引いて");
+                return true;
+            }
+        } else if (reading == L"はく" || reading == L"はいた") {
+            if (endsWithAny({ L"靴を", L"ズボンを", L"スカートを", L"靴下を", L"スリッパを" })) {
+                outSurf = (reading == L"はく") ? L"履く" : L"履いた";
+                return true;
+            }
+        } else if (reading == L"みる" || reading == L"みた") {
+            if (endsWithAny({ L"病院で", L"医者に", L"先生に", L"患者を" })) {
+                outSurf = (reading == L"みる") ? L"診る" : L"診た";
+                return true;
+            }
+            if (endsWithAny({ L"映画を", L"ライブを", L"試合を", L"舞台を", L"芝居を" })) {
+                outSurf = (reading == L"みる") ? L"観る" : L"観た";
+                return true;
+            }
+            if (endsWithAny({ L"画面を", L"資料を", L"メールを", L"動画を", L"空を" })) {
+                outSurf = (reading == L"みる") ? L"見る" : L"見た";
+                return true;
+            }
+        } else if (reading == L"のる" || reading == L"のった") {
+            if (endsWithAny({ L"電車に", L"バスに", L"車に", L"飛行機に", L"自転車に" })) {
+                outSurf = (reading == L"のる") ? L"乗る" : L"乗った";
+                return true;
+            }
+            if (endsWithAny({ L"記事に", L"ニュースに", L"雑誌に", L"新聞に", L"教科書に", L"リストに" })) {
+                outSurf = (reading == L"のる") ? L"載る" : L"載った";
+                return true;
+            }
+        } else if (reading == L"しめる" || reading == L"しめた") {
+            if (endsWithAny({ L"鍵を", L"ドアを", L"窓を", L"店を" })) {
+                outSurf = (reading == L"しめる") ? L"閉める" : L"閉めた";
+                return true;
+            }
+            if (endsWithAny({ L"ベルトを", L"ネクタイを", L"紐を", L"気を" })) {
+                outSurf = (reading == L"しめる") ? L"締める" : L"締めた";
+                return true;
+            }
+        } else if (reading == L"とく" || reading == L"といた") {
+            if (endsWithAny({ L"問題を", L"謎を", L"パズルを", L"誤解を", L"方程式を" })) {
+                outSurf = (reading == L"とく") ? L"解く" : L"解いた";
+                return true;
+            }
+        } else if (reading == L"のむ" || reading == L"のんだ") {
+            if (endsWithAny({ L"水を", L"お茶を", L"コーヒーを", L"薬を", L"お酒を" })) {
+                outSurf = (reading == L"のむ") ? L"飲む" : L"飲んだ";
+                return true;
+            }
+        } else if (reading == L"あう" || reading == L"あった") {
+            if (endsWithAny({ L"友達に", L"友人に", L"人に", L"先生に", L"彼に", L"彼女に" })) {
+                outSurf = (reading == L"あう") ? L"会う" : L"会った";
+                return true;
+            }
+            if (endsWithAny({ L"服が", L"サイズが", L"条件が", L"意見が", L"色が", L"予定が" })) {
+                outSurf = (reading == L"あう") ? L"合う" : L"合った";
+                return true;
+            }
+            if (endsWithAny({ L"事故に", L"被害に", L"災難に" })) {
+                outSurf = (reading == L"あう") ? L"遭う" : L"遭った";
+                return true;
+            }
+        } else if (reading == L"かえる" || reading == L"かえた") {
+            if (endsWithAny({ L"家に", L"自宅に", L"実家に", L"日本に", L"地元に" })) {
+                outSurf = (reading == L"かえる") ? L"帰る" : L"帰った";
+                return true;
+            }
+            if (endsWithAny({ L"色を", L"設定を", L"予定を", L"名前を", L"方針を", L"デザインを", L"UIを" })) {
+                outSurf = (reading == L"かえる") ? L"変える" : L"変えた";
+                return true;
+            }
+            if (endsWithAny({ L"お金を", L"円を", L"ドルを", L"ポイントを" })) {
+                outSurf = (reading == L"かえる") ? L"換える" : L"換えた";
+                return true;
+            }
+            if (endsWithAny({ L"席を", L"電池を", L"タイヤを", L"メンバーを" })) {
+                outSurf = (reading == L"かえる") ? L"替える" : L"替えた";
+                return true;
+            }
+        } else if (reading == L"なおす" || reading == L"なおした" || reading == L"なおして") {
+            if (endsWithAny({ L"病気を", L"風邪を", L"怪我を", L"傷を", L"痛みを" })) {
+                outSurf = (reading == L"なおす") ? L"治す" : (reading == L"なおした" ? L"治した" : L"治して");
+                return true;
+            }
+            if (endsWithAny({ L"バグを", L"間違いを", L"エラーを", L"コードを", L"変換を", L"姿勢を", L"癖を" })) {
+                outSurf = (reading == L"なおす") ? L"直す" : (reading == L"なおした" ? L"直した" : L"直して");
+                return true;
+            }
+        } else if (reading == L"はかる" || reading == L"はかった") {
+            if (endsWithAny({ L"時間を", L"熱を", L"体温を", L"身長を", L"距離を", L"速度を" })) {
+                outSurf = (reading == L"はかる") ? L"測る" : L"測った";
+                return true;
+            }
+            if (endsWithAny({ L"解決を", L"効率化を", L"改善を", L"連携を", L"合理化を" })) {
+                outSurf = (reading == L"はかる") ? L"図る" : L"図った";
+                return true;
+            }
+        } else if (reading == L"のびる" || reading == L"のびた") {
+            if (endsWithAny({ L"締切が", L"締め切りが", L"予定が", L"会議が", L"期限が", L"出発が" })) {
+                outSurf = (reading == L"のびる") ? L"延びる" : L"延びた";
+                return true;
+            }
+            if (endsWithAny({ L"背が", L"髪が", L"売上が", L"再生数が", L"登録者が", L"成績が", L"精度が" })) {
+                outSurf = (reading == L"のびる") ? L"伸びる" : L"伸びた";
+                return true;
+            }
+        } else if (reading == L"すすめる" || reading == L"すすめた") {
+            if (endsWithAny({ L"仕事を", L"計画を", L"作業を", L"開発を", L"話を", L"準備を" })) {
+                outSurf = (reading == L"すすめる") ? L"進める" : L"進めた";
+                return true;
+            }
+            if (endsWithAny({ L"本を", L"映画を", L"動画を", L"店を", L"商品を" })) {
+                outSurf = (reading == L"すすめる") ? L"勧める" : L"勧めた";
+                return true;
+            }
+        } else if (reading == L"おさめる" || reading == L"おさめた") {
+            if (endsWithAny({ L"税金を", L"学費を", L"会費を" })) {
+                outSurf = (reading == L"おさめる") ? L"納める" : L"納めた";
+                return true;
+            }
+            if (endsWithAny({ L"成功を", L"成果を", L"結果を", L"勝利を" })) {
+                outSurf = (reading == L"おさめる") ? L"収める" : L"収めた";
+                return true;
+            }
+            if (endsWithAny({ L"怒りを", L"感情を", L"痛みを" })) {
+                outSurf = (reading == L"おさめる") ? L"抑える" : L"抑えた";
+                return true;
+            }
+        } else if (reading == L"つとめる" || reading == L"つとめた") {
+            if (endsWithAny({ L"会社に", L"銀行に", L"学校に", L"役所に" })) {
+                outSurf = (reading == L"つとめる") ? L"勤める" : L"勤めた";
+                return true;
+            }
+            if (endsWithAny({ L"主役を", L"司会を", L"議長を", L"リーダーを", L"幹事を" })) {
+                outSurf = (reading == L"つとめる") ? L"務める" : L"務めた";
+                return true;
+            }
+        } else if (reading == L"かく" || reading == L"かいた" || reading == L"かいて") {
+            if (endsWithAny({ L"絵を", L"イラストを", L"地図を", L"似顔絵を", L"漫画を", L"風景を" })) {
+                outSurf = (reading == L"かく") ? L"描く" : (reading == L"かいた" ? L"描いた" : L"描いて");
+                return true;
+            }
+            if (endsWithAny({ L"メールを", L"手紙を", L"コードを", L"記事を", L"小説を", L"メモを", L"レポートを" })) {
+                outSurf = (reading == L"かく") ? L"書く" : (reading == L"かいた" ? L"書いた" : L"書いて");
+                return true;
+            }
+            if (endsWithAny({ L"汗を", L"恥を", L"いびきを" })) {
+                outSurf = (reading == L"かく") ? L"かく" : (reading == L"かいた" ? L"かいた" : L"かいて");
+                return true;
+            }
+        } else if (reading == L"うつ" || reading == L"うった" || reading == L"うって") {
+            if (endsWithAny({ L"銃を", L"的を", L"敵を", L"弾を", L"ピストルを" })) {
+                outSurf = (reading == L"うつ") ? L"撃つ" : (reading == L"うった" ? L"撃った" : L"撃って");
+                return true;
+            }
+            if (endsWithAny({ L"ボールを", L"ホームランを", L"心を", L"胸を", L"手を", L"文字を" })) {
+                outSurf = (reading == L"うつ") ? L"打つ" : (reading == L"うった" ? L"打った" : L"打って");
+                return true;
+            }
+        } else if (reading == L"つくる" || reading == L"つくった") {
+            if (endsWithAny({ L"建物を", L"道路を", L"船を", L"庭を", L"組織を" })) {
+                outSurf = (reading == L"つくる") ? L"造る" : L"造った";
+                return true;
+            }
+            if (endsWithAny({ L"作品を", L"音楽を", L"歴史を", L"世界を", L"未来を" })) {
+                outSurf = (reading == L"つくる") ? L"創る" : L"創った";
+                return true;
+            }
+            if (endsWithAny({ L"料理を", L"アプリを", L"サイトを", L"資料を", L"予定を", L"ご飯を" })) {
+                outSurf = (reading == L"つくる") ? L"作る" : L"作った";
+                return true;
+            }
+        } else if (reading == L"とめる" || reading == L"とめた") {
+            if (endsWithAny({ L"ホテルに", L"家に", L"友達を", L"客を" })) {
+                outSurf = (reading == L"とめる") ? L"泊める" : L"泊めた";
+                return true;
+            }
+            if (endsWithAny({ L"ボタンを", L"クリップで", L"ピンで", L"心に", L"目に" })) {
+                outSurf = (reading == L"とめる") ? L"留める" : L"留めた";
+                return true;
+            }
+            if (endsWithAny({ L"車を", L"動画を", L"音楽を", L"処理を", L"タイマーを", L"時間を" })) {
+                outSurf = (reading == L"とめる") ? L"止める" : L"止めた";
+                return true;
+            }
+        } else if (reading == L"うつる" || reading == L"うつった") {
+            if (endsWithAny({ L"写真に", L"画面に", L"鏡に", L"カメラに", L"テレビに" })) {
+                outSurf = (reading == L"うつる") ? L"映る" : L"映った";
+                return true;
+            }
+            if (endsWithAny({ L"別の場所へ", L"新しい環境へ", L"次の話題に", L"東京に", L"次のステップへ" })) {
+                outSurf = (reading == L"うつる") ? L"移る" : L"移った";
+                return true;
+            }
+        } else if (reading == L"はなす" || reading == L"はなした") {
+            if (endsWithAny({ L"手を", L"距離を", L"目を", L"席を" })) {
+                outSurf = (reading == L"はなす") ? L"離す" : L"離した";
+                return true;
+            }
+            if (endsWithAny({ L"英語を", L"日本語を", L"友達と", L"詳しく" })) {
+                outSurf = (reading == L"はなす") ? L"話す" : L"話した";
+                return true;
+            }
+        } else if (reading == L"いれる" || reading == L"いれた") {
+            if (endsWithAny({ L"コーヒーを", L"お茶を", L"紅茶を", L"日本茶を" })) {
+                outSurf = (reading == L"いれる") ? L"淹れる" : L"淹れた";
+                return true;
+            }
+            if (endsWithAny({ L"データを", L"電源を", L"アプリを", L"水を", L"力を" })) {
+                outSurf = (reading == L"いれる") ? L"入れる" : L"入れた";
+                return true;
+            }
+        } else if (reading == L"あげる" || reading == L"あげた" || reading == L"あげて") {
+            if (endsWithAny({ L"精度を", L"レベルを", L"音量を", L"給料を", L"手を", L"動画を", L"速度を" })) {
+                outSurf = (reading == L"あげる") ? L"上げる" : (reading == L"あげた" ? L"上げた" : L"上げて");
+                return true;
+            }
+        } else if (reading == L"さげる" || reading == L"さげた" || reading == L"さげて") {
+            if (endsWithAny({ L"音量を", L"価格を", L"頭を", L"ハードルを", L"温度を" })) {
+                outSurf = (reading == L"さげる") ? L"下げる" : (reading == L"さげた" ? L"下げた" : L"下げて");
+                return true;
+            }
+        } else if (reading == L"ひらく" || reading == L"ひらいた") {
+            if (endsWithAny({ L"ファイルを", L"アプリを", L"ページを", L"ドアを", L"会議を", L"設定を" })) {
+                outSurf = (reading == L"ひらく") ? L"開く" : L"開いた";
+                return true;
+            }
+        } else if (reading == L"とじる" || reading == L"とじた") {
+            if (endsWithAny({ L"ファイルを", L"タブを", L"ウィンドウを", L"目を", L"本を" })) {
+                outSurf = (reading == L"とじる") ? L"閉じる" : L"閉じた";
+                return true;
+            }
+        } else if (reading == L"あける" || reading == L"あけた") {
+            if (endsWithAny({ L"席を", L"時間を", L"間隔を", L"スペースを", L"穴を" })) {
+                outSurf = (reading == L"あける") ? L"空ける" : L"空けた";
+                return true;
+            }
+            if (endsWithAny({ L"夜が", L"年が", L"梅雨が" })) {
+                outSurf = (reading == L"あける") ? L"明ける" : L"明けた";
+                return true;
+            }
+            if (endsWithAny({ L"ドアを", L"窓を", L"蓋を", L"口を", L"目を", L"箱を" })) {
+                outSurf = (reading == L"あける") ? L"開ける" : L"開けた";
+                return true;
+            }
+        } else if (reading == L"たつ" || reading == L"たった") {
+            if (endsWithAny({ L"時間が", L"1年が", L"3年が", L"10分が", L"月日が" })) {
+                outSurf = (reading == L"たつ") ? L"経つ" : L"経った";
+                return true;
+            }
+            if (endsWithAny({ L"ビルが", L"家が", L"マンションが", L"建物が" })) {
+                outSurf = (reading == L"たつ") ? L"建つ" : L"建った";
+                return true;
+            }
+            if (endsWithAny({ L"席を", L"前に", L"舞台に", L"ステージに", L"先頭に" })) {
+                outSurf = (reading == L"たつ") ? L"立つ" : L"立った";
+                return true;
+            }
+            if (endsWithAny({ L"連絡を", L"関係を", L"退路を", L"縁を" })) {
+                outSurf = (reading == L"たつ") ? L"断つ" : L"断った";
+                return true;
+            }
+        } else if (reading == L"つかう" || reading == L"つかった") {
+            if (endsWithAny({ L"気を", L"心を", L"神経を" })) {
+                outSurf = (reading == L"つかう") ? L"遣う" : L"遣った";
+                return true;
+            }
+        } else if (reading == L"おくる" || reading == L"おくった") {
+            if (endsWithAny({ L"拍手を", L"エールを", L"賞を", L"花束を", L"感謝を" })) {
+                outSurf = (reading == L"おくる") ? L"贈る" : L"贈った";
+                return true;
+            }
+            if (endsWithAny({ L"メールを", L"荷物を", L"写真を", L"データを", L"メッセージを" })) {
+                outSurf = (reading == L"おくる") ? L"送る" : L"送った";
+                return true;
+            }
+        } else if (reading == L"つく" || reading == L"ついた") {
+            if (endsWithAny({ L"駅に", L"家に", L"空港に", L"会社に", L"ホテルに", L"結論に" })) {
+                outSurf = (reading == L"つく") ? L"着く" : L"着いた";
+                return true;
+            }
+            if (endsWithAny({ L"仕事に", L"職に", L"席に", L"任に" })) {
+                outSurf = (reading == L"つく") ? L"就く" : L"就いた";
+                return true;
+            }
+        } else if (reading == L"なおる" || reading == L"なおった") {
+            if (endsWithAny({ L"病気が", L"風邪が", L"怪我が", L"傷が", L"痛みが", L"熱が" })) {
+                outSurf = (reading == L"なおる") ? L"治る" : L"治った";
+                return true;
+            }
+            if (endsWithAny({ L"バグが", L"不具合が", L"エラーが", L"故障が", L"機嫌が", L"癖が" })) {
+                outSurf = (reading == L"なおる") ? L"直る" : L"直った";
+                return true;
+            }
+        } else if (reading == L"はやい" || reading == L"はやかった" || reading == L"はやく" || reading == L"はやくなった") {
+            if (endsWithAny({ L"スピードが", L"速度が", L"処理が", L"動作が", L"回線が", L"通信が", L"足が", L"車が", L"変換が", L"進歩は", L"進歩が", L"成長が" })) {
+                outSurf = (reading == L"はやい") ? L"速い" : (reading == L"はやかった" ? L"速かった" : (reading == L"はやく" ? L"速く" : L"速くなった"));
+                return true;
+            }
+            if (endsWithAny({ L"朝が", L"時間が", L"対応が", L"返信が", L"時期が", L"決断が" })) {
+                outSurf = (reading == L"はやい") ? L"早い" : (reading == L"はやかった" ? L"早かった" : (reading == L"はやく" ? L"早く" : L"早くなった"));
+                return true;
+            }
+        } else if (reading == L"あつい" || reading == L"あつかった") {
+            if (endsWithAny({ L"夏が", L"気温が", L"部屋が", L"外が", L"天気が", L"日差しが" })) {
+                outSurf = (reading == L"あつい") ? L"暑い" : L"暑かった";
+                return true;
+            }
+            if (endsWithAny({ L"お湯が", L"コーヒーが", L"お茶が", L"スープが", L"気持ちが", L"思いが", L"議論が" })) {
+                outSurf = (reading == L"あつい") ? L"熱い" : L"熱かった";
+                return true;
+            }
+            if (endsWithAny({ L"本が", L"壁が", L"雲が", L"皮が", L"信頼が", L"層が" })) {
+                outSurf = (reading == L"あつい") ? L"厚い" : L"厚かった";
+                return true;
+            }
+        } else if (reading == L"あたたかい" || reading == L"あたたかかった") {
+            if (endsWithAny({ L"天気が", L"春が", L"気候が", L"日が", L"部屋が", L"気温が" })) {
+                outSurf = (reading == L"あたたかい") ? L"暖かい" : L"暖かかった";
+                return true;
+            }
+            if (endsWithAny({ L"スープが", L"ご飯が", L"料理が", L"お茶が", L"言葉が", L"心が", L"家庭が" })) {
+                outSurf = (reading == L"あたたかい") ? L"温かい" : L"温かかった";
+                return true;
+            }
+        } else if (reading == L"かたい" || reading == L"かたかった") {
+            if (endsWithAny({ L"頭が", L"石が", L"表情が", L"パンが", L"肉が", L"地面が" })) {
+                outSurf = (reading == L"かたい") ? L"硬い" : L"硬かった";
+                return true;
+            }
+            if (endsWithAny({ L"守りが", L"仕事が", L"人柄が", L"文章が" })) {
+                outSurf = (reading == L"かたい") ? L"堅い" : L"堅かった";
+                return true;
+            }
+            if (endsWithAny({ L"約束が", L"決意が", L"絆が", L"団結が", L"意志が" })) {
+                outSurf = (reading == L"かたい") ? L"固い" : L"固かった";
+                return true;
+            }
+        } else if (reading == L"やさしい" || reading == L"やさしかった") {
+            if (endsWithAny({ L"問題が", L"テストが", L"試験が", L"内容が", L"説明が" })) {
+                outSurf = (reading == L"やさしい") ? L"易しい" : L"易しかった";
+                return true;
+            }
+            if (endsWithAny({ L"人が", L"先生が", L"友達が", L"言葉が", L"声が", L"笑顔が" })) {
+                outSurf = (reading == L"やさしい") ? L"優しい" : L"優しかった";
+                return true;
+            }
+        } else if (reading == L"かわる" || reading == L"かわった") {
+            if (endsWithAny({ L"担当が", L"社長が", L"リーダーが", L"選手が", L"世代が" })) {
+                outSurf = (reading == L"かわる") ? L"代わる" : L"代わった";
+                return true;
+            }
+            if (endsWithAny({ L"画面が", L"場面が", L"信号が", L"席が" })) {
+                outSurf = (reading == L"かわる") ? L"替わる" : L"替わった";
+                return true;
+            }
+            if (endsWithAny({ L"季節が", L"予定が", L"時代が", L"世界が", L"状況が", L"設定が" })) {
+                outSurf = (reading == L"かわる") ? L"変わる" : L"変わった";
+                return true;
+            }
+        } else if (reading == L"さがす" || reading == L"さがした") {
+            if (endsWithAny({ L"犯人を", L"行方を", L"迷子を", L"証拠を" })) {
+                outSurf = (reading == L"さがす") ? L"捜す" : L"捜した";
+                return true;
+            }
+            if (endsWithAny({ L"仕事を", L"お店を", L"原因を", L"方法を", L"答えを", L"部屋を" })) {
+                outSurf = (reading == L"さがす") ? L"探す" : L"探した";
+                return true;
+            }
+        } else if (reading == L"こえる" || reading == L"こえた") {
+            if (endsWithAny({ L"山を", L"国境を", L"海を", L"壁を", L"年を", L"冬を", L"峠を" })) {
+                outSurf = (reading == L"こえる") ? L"越える" : L"越えた";
+                return true;
+            }
+            if (endsWithAny({ L"限界を", L"予算を", L"基準を", L"予想を", L"上限を", L"記録を", L"100万を" })) {
+                outSurf = (reading == L"こえる") ? L"超える" : L"超えた";
+                return true;
+            }
+        } else if (reading == L"のせる" || reading == L"のせた") {
+            if (endsWithAny({ L"記事に", L"ブログに", L"SNSに", L"ニュースに", L"雑誌に", L"写真に", L"サイトに" })) {
+                outSurf = (reading == L"のせる") ? L"載せる" : L"載せた";
+                return true;
+            }
+            if (endsWithAny({ L"車に", L"皿に", L"棚に", L"手に", L"波に" })) {
+                outSurf = (reading == L"のせる") ? L"乗せる" : L"乗せた";
+                return true;
+            }
+        } else if (reading == L"やめる" || reading == L"やめた") {
+            if (endsWithAny({ L"会社を", L"仕事を", L"バイトを", L"部活を", L"学校を", L"職を" })) {
+                outSurf = (reading == L"やめる") ? L"辞める" : L"辞めた";
+                return true;
+            }
+        } else if (reading == L"かえす" || reading == L"かえした") {
+            if (endsWithAny({ L"家に", L"自宅に", L"実家に", L"国に" })) {
+                outSurf = (reading == L"かえす") ? L"帰す" : L"帰した";
+                return true;
+            }
+            if (endsWithAny({ L"本を", L"お金を", L"返事を", L"返信を", L"メールを", L"恩を" })) {
+                outSurf = (reading == L"かえす") ? L"返す" : L"返した";
+                return true;
+            }
+        } else if (reading == L"わく" || reading == L"わいた") {
+            if (endsWithAny({ L"湯が", L"お湯が", L"水が" })) {
+                outSurf = (reading == L"わく") ? L"沸く" : L"沸いた";
+                return true;
+            }
+            if (endsWithAny({ L"温泉が", L"興味が", L"疑問が", L"意欲が", L"アイデアが" })) {
+                outSurf = (reading == L"わく") ? L"湧く" : L"湧いた";
+                return true;
+            }
+        } else if (reading == L"うまい") {
+            if (endsWithAny({ L"絵が", L"歌が", L"字が", L"料理が", L"話が", L"説明が" })) {
+                outSurf = L"上手い";
+                return true;
+            }
+        } else if (reading == L"とける" || reading == L"とけた") {
+            if (endsWithAny({ L"氷が", L"雪が", L"バターが", L"チョコが", L"砂糖が", L"塩が" })) {
+                outSurf = (reading == L"とける") ? L"溶ける" : L"溶けた";
+                return true;
+            }
+            if (endsWithAny({ L"問題が", L"謎が", L"誤解が", L"パズルが", L"紐が", L"魔法が" })) {
+                outSurf = (reading == L"とける") ? L"解ける" : L"解けた";
+                return true;
+            }
+        } else if (reading == L"とまる" || reading == L"とまった") {
+            if (endsWithAny({ L"ホテルに", L"旅館に", L"友達の家に", L"実家に", L"宿に" })) {
+                outSurf = (reading == L"とまる") ? L"泊まる" : L"泊まった";
+                return true;
+            }
+            if (endsWithAny({ L"目に", L"記憶に", L"心に", L"国内に" })) {
+                outSurf = (reading == L"とまる") ? L"留まる" : L"留まった";
+                return true;
+            }
+            if (endsWithAny({ L"電車が", L"車が", L"時計が", L"処理が", L"雨が", L"息が" })) {
+                outSurf = (reading == L"とまる") ? L"止まる" : L"止まった";
+                return true;
+            }
+        } else if (reading == L"はる" || reading == L"はった") {
+            if (endsWithAny({ L"シールを", L"ポスターを", L"切手を", L"絆創膏を", L"リンクを", L"URLを", L"画像を" })) {
+                outSurf = (reading == L"はる") ? L"貼る" : L"貼った";
+                return true;
+            }
+            if (endsWithAny({ L"テントを", L"網を", L"水を", L"胸を", L"意地を", L"気を" })) {
+                outSurf = (reading == L"はる") ? L"張る" : L"張った";
+                return true;
+            }
+        } else if (reading == L"のばす" || reading == L"のばした") {
+            if (endsWithAny({ L"締切を", L"期限を", L"予定を", L"日程を", L"出発を", L"返事を" })) {
+                outSurf = (reading == L"のばす") ? L"延ばす" : L"延ばした";
+                return true;
+            }
+            if (endsWithAny({ L"手を", L"足を", L"髪を", L"背筋を", L"実力を", L"売上を", L"精度を" })) {
+                outSurf = (reading == L"のばす") ? L"伸ばす" : L"伸ばした";
+                return true;
+            }
+        } else if (reading == L"さめる" || reading == L"さめた") {
+            if (endsWithAny({ L"目が", L"夢が", L"酔いが", L"迷いが" })) {
+                outSurf = (reading == L"さめる") ? L"覚める" : L"覚めた";
+                return true;
+            }
+            if (endsWithAny({ L"料理が", L"ご飯が", L"コーヒーが", L"スープが", L"お湯が", L"熱が" })) {
+                outSurf = (reading == L"さめる") ? L"冷める" : L"冷めた";
+                return true;
+            }
+        } else if (reading == L"なく" || reading == L"ないた") {
+            if (endsWithAny({ L"鳥が", L"犬が", L"猫が", L"虫が", L"セミが", L"カラスが" })) {
+                outSurf = (reading == L"なく") ? L"鳴く" : L"鳴いた";
+                return true;
+            }
+            if (endsWithAny({ L"赤ちゃんが", L"子供が", L"感動して", L"嬉しくて", L"悲しくて" })) {
+                outSurf = (reading == L"なく") ? L"泣く" : L"泣いた";
+                return true;
+            }
+        } else if (reading == L"かける" || reading == L"かけた") {
+            if (endsWithAny({ L"橋を", L"はしごを", L"虹を" })) {
+                outSurf = (reading == L"かける") ? L"架ける" : L"架けた";
+                return true;
+            }
+            if (endsWithAny({ L"命を", L"誇りを", L"優勝を", L"すべてを" })) {
+                outSurf = (reading == L"かける") ? L"懸ける" : L"懸けた";
+                return true;
+            }
+        } else if (reading == L"さす" || reading == L"さした") {
+            if (endsWithAny({ L"傘を", L"目薬を", L"油を", L"光が", L"日が" })) {
+                outSurf = (reading == L"さす") ? L"差す" : L"差した";
+                return true;
+            }
+            if (endsWithAny({ L"指を", L"道を", L"方向を", L"将棋を" })) {
+                outSurf = (reading == L"さす") ? L"指す" : L"指した";
+                return true;
+            }
+            if (endsWithAny({ L"針を", L"蚊が", L"蜂が", L"ナイフで" })) {
+                outSurf = (reading == L"さす") ? L"刺す" : L"刺した";
+                return true;
+            }
+        } else if (reading == L"ほる" || reading == L"ほった") {
+            if (endsWithAny({ L"木を", L"石を", L"彫刻を", L"名前を", L"ハンコを" })) {
+                outSurf = (reading == L"ほる") ? L"彫る" : L"彫った";
+                return true;
+            }
+            if (endsWithAny({ L"穴を", L"土を", L"地面を", L"トンネルを", L"井戸を" })) {
+                outSurf = (reading == L"ほる") ? L"掘る" : L"掘った";
+                return true;
+            }
+        } else if (reading == L"わかれる" || reading == L"わかれた") {
+            if (endsWithAny({ L"友達と", L"恋人と", L"彼と", L"彼女と", L"家族と" })) {
+                outSurf = (reading == L"わかれる") ? L"別れる" : L"別れた";
+                return true;
+            }
+            if (endsWithAny({ L"道が", L"意見が", L"グループに", L"チームに", L"二つに" })) {
+                outSurf = (reading == L"わかれる") ? L"分かれる" : L"分かれた";
+                return true;
+            }
+        } else if (reading == L"うまれる" || reading == L"うまれた") {
+            if (endsWithAny({ L"子供が", L"赤ちゃんが", L"卵が", L"子犬が" })) {
+                outSurf = (reading == L"うまれる") ? L"産まれる" : L"産まれた";
+                return true;
+            }
+            if (endsWithAny({ L"アイデアが", L"価値が", L"作品が", L"希望が", L"差が" })) {
+                outSurf = (reading == L"うまれる") ? L"生まれる" : L"生まれた";
+                return true;
+            }
+        } else if (reading == L"おす" || reading == L"おした") {
+            if (endsWithAny({ L"候補者を", L"アイドルを", L"キャラを", L"友達に", L"みんなに" })) {
+                outSurf = (reading == L"おす") ? L"推す" : L"推した";
+                return true;
+            }
+            if (endsWithAny({ L"ボタンを", L"スイッチを", L"ハンコを", L"背中を", L"ドアを" })) {
+                outSurf = (reading == L"おす") ? L"押す" : L"押した";
+                return true;
+            }
+        } else if (reading == L"くむ" || reading == L"くんだ") {
+            if (endsWithAny({ L"水を", L"気持ちを", L"意図を", L"事情を" })) {
+                outSurf = (reading == L"くむ") ? L"汲む" : L"汲んだ";
+                return true;
+            }
+            if (endsWithAny({ L"予定を", L"コードを", L"チームを", L"腕を", L"プログラムを" })) {
+                outSurf = (reading == L"くむ") ? L"組む" : L"組んだ";
+                return true;
+            }
+        } else if (reading == L"しぼる" || reading == L"しぼった") {
+            if (endsWithAny({ L"牛乳を", L"果汁を", L"レモンを", L"オレンジを" })) {
+                outSurf = (reading == L"しぼる") ? L"搾る" : L"搾った";
+                return true;
+            }
+            if (endsWithAny({ L"タオルを", L"候補を", L"条件を", L"音量を", L"知恵を" })) {
+                outSurf = (reading == L"しぼる") ? L"絞る" : L"絞った";
+                return true;
+            }
+        } else if (reading == L"せめる" || reading == L"せめた") {
+            if (endsWithAny({ L"敵を", L"ゴールを", L"城を", L"相手陣地を" })) {
+                outSurf = (reading == L"せめる") ? L"攻める" : L"攻めた";
+                return true;
+            }
+            if (endsWithAny({ L"自分を", L"相手を", L"ミスを", L"失敗を", L"責任を" })) {
+                outSurf = (reading == L"せめる") ? L"責める" : L"責めた";
+                return true;
+            }
+        } else if (reading == L"そなえる" || reading == L"そなえた") {
+            if (endsWithAny({ L"花を", L"線香を", L"お供えを", L"墓前に" })) {
+                outSurf = (reading == L"そなえる") ? L"供える" : L"供えた";
+                return true;
+            }
+            if (endsWithAny({ L"災害に", L"地震に", L"将来に", L"万が一に", L"試験に" })) {
+                outSurf = (reading == L"そなえる") ? L"備える" : L"備えた";
+                return true;
+            }
+        } else if (reading == L"たえる" || reading == L"たえた") {
+            if (endsWithAny({ L"連絡が", L"人気が", L"息が", L"客足が" })) {
+                outSurf = (reading == L"たえる") ? L"絶える" : L"絶えた";
+                return true;
+            }
+            if (endsWithAny({ L"痛みに", L"寒さに", L"暑さに", L"プレッシャーに", L"批判に" })) {
+                outSurf = (reading == L"たえる") ? L"耐える" : L"耐えた";
+                return true;
+            }
+        } else if (reading == L"たたかう" || reading == L"たたかった") {
+            if (endsWithAny({ L"病気と", L"自分と", L"睡魔と", L"寒さと", L"不安と" })) {
+                outSurf = (reading == L"たたかう") ? L"闘う" : L"闘った";
+                return true;
+            }
+            if (endsWithAny({ L"敵と", L"相手と", L"チームと", L"ボスと" })) {
+                outSurf = (reading == L"たたかう") ? L"戦う" : L"戦った";
+                return true;
+            }
+        } else if (reading == L"つぐ" || reading == L"ついだ") {
+            if (endsWithAny({ L"お茶を", L"水を", L"ビールを", L"コーヒーを", L"お酒を" })) {
+                outSurf = (reading == L"つぐ") ? L"注ぐ" : L"注いだ";
+                return true;
+            }
+            if (endsWithAny({ L"会社を", L"家業を", L"跡を", L"店を", L"伝統を" })) {
+                outSurf = (reading == L"つぐ") ? L"継ぐ" : L"継いだ";
+                return true;
+            }
+        } else if (reading == L"つむ" || reading == L"つんだ") {
+            if (endsWithAny({ L"花を", L"お茶を", L"いちごを", L"芽を" })) {
+                outSurf = (reading == L"つむ") ? L"摘む" : L"摘んだ";
+                return true;
+            }
+            if (endsWithAny({ L"経験を", L"実績を", L"荷物を", L"練習を", L"キャリアを" })) {
+                outSurf = (reading == L"つむ") ? L"積む" : L"積んだ";
+                return true;
+            }
+        } else if (reading == L"のぼる" || reading == L"のぼった") {
+            if (endsWithAny({ L"太陽が", L"朝日が", L"煙が", L"気温が" })) {
+                outSurf = (reading == L"のぼる") ? L"昇る" : L"昇った";
+                return true;
+            }
+            if (endsWithAny({ L"階段を", L"坂を", L"川を", L"話題に" })) {
+                outSurf = (reading == L"のぼる") ? L"上る" : L"上った";
+                return true;
+            }
+            if (endsWithAny({ L"山に", L"木に", L"富士山に", L"岩に" })) {
+                outSurf = (reading == L"のぼる") ? L"登る" : L"登った";
+                return true;
+            }
+        } else if (reading == L"まく" || reading == L"まいた") {
+            if (endsWithAny({ L"種を", L"種子を" })) {
+                outSurf = (reading == L"まく") ? L"蒔く" : L"蒔いた";
+                return true;
+            }
+            if (endsWithAny({ L"水を", L"豆を", L"塩を", L"餌を" })) {
+                outSurf = (reading == L"まく") ? L"撒く" : L"撒いた";
+                return true;
+            }
+            if (endsWithAny({ L"マフラーを", L"包帯を", L"タオルを", L"ネジを" })) {
+                outSurf = (reading == L"まく") ? L"巻く" : L"巻いた";
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool IsDynamicTimeKeyword(const std::wstring& reading) {
+        return reading == L"きょう" || reading == L"あした" || reading == L"あす" ||
+               reading == L"きのう" || reading == L"あさって" || reading == L"おととい" ||
+               reading == L"いま" || reading == L"じかん" || reading == L"にちじ" ||
+               reading == L"たいむすたんぷ" || reading == L"いそ" || reading == L"ゆにっくす" ||
+               reading == L"ことし" || reading == L"らいねん" || reading == L"きょねん" ||
+               reading == L"こんげつ" || reading == L"らいげつ" || reading == L"せんげつ" ||
+               reading == L"こんげつまつ" || reading == L"らいげつまつ" || reading == L"ことしまつ" ||
+               reading == L"こんしゅう" || reading == L"らいしゅう" || reading == L"せんしゅう";
+    }
+
+    static std::wstring FormatWithCommas(const std::wstring& digits) {
+        std::wstring out;
+        size_t n = digits.size();
+        out.reserve(n + n / 3);
+        for (size_t i = 0; i < n; ++i) {
+            if (i > 0 && (n - i) % 3 == 0) out += L',';
+            out += digits[i];
+        }
+        return out;
+    }
+
+    template<typename Fn>
+    static void AddDynamicConversions(const std::wstring& reading, const std::wstring& rawAscii, Fn&& addCand) {
+        auto addDateForOffset = [&](int dayOffset) {
+            SYSTEMTIME stNow = {};
+            GetLocalTime(&stNow);
+            FILETIME ft = {};
+            SystemTimeToFileTime(&stNow, &ft);
+            ULARGE_INTEGER uli = {};
+            uli.LowPart = ft.dwLowDateTime;
+            uli.HighPart = ft.dwHighDateTime;
+            int64_t delta = (int64_t)dayOffset * 86400LL * 10000000LL;
+            uli.QuadPart = (ULONGLONG)((int64_t)uli.QuadPart + delta);
+            ft.dwLowDateTime = uli.LowPart;
+            ft.dwHighDateTime = uli.HighPart;
+            SYSTEMTIME st = {};
+            FileTimeToSystemTime(&ft, &st);
+
+            static const wchar_t* kDow[7] = { L"日", L"月", L"火", L"水", L"木", L"金", L"土" };
+            const wchar_t* dow = (st.wDayOfWeek < 7) ? kDow[st.wDayOfWeek] : L"";
+            wchar_t buf[64] = {};
+            wsprintfW(buf, L"%u年%u月%u日", st.wYear, st.wMonth, st.wDay);
+            addCand(buf, L"日時", false, false, false, false);
+            wsprintfW(buf, L"%04u/%02u/%02u", st.wYear, st.wMonth, st.wDay);
+            addCand(buf, L"日時", false, false, false, false);
+            wsprintfW(buf, L"%u月%u日(%s)", st.wMonth, st.wDay, dow);
+            addCand(buf, L"日時", false, false, false, false);
+            if (st.wYear >= 2019) {
+                UINT reiwa = st.wYear - 2018;
+                if (reiwa == 1) wsprintfW(buf, L"令和元年%u月%u日", st.wMonth, st.wDay);
+                else wsprintfW(buf, L"令和%u年%u月%u日", reiwa, st.wMonth, st.wDay);
+                addCand(buf, L"和暦", false, false, false, false);
+            }
+        };
+
+        if (reading == L"きょう") { addDateForOffset(0); return; }
+        if (reading == L"あした" || reading == L"あす") { addDateForOffset(1); return; }
+        if (reading == L"きのう") { addDateForOffset(-1); return; }
+        if (reading == L"あさって") { addDateForOffset(2); return; }
+        if (reading == L"おととい") { addDateForOffset(-2); return; }
+
+        if (reading == L"いま" || reading == L"じかん") {
+            SYSTEMTIME st = {};
+            GetLocalTime(&st);
+            wchar_t buf[32] = {};
+            wsprintfW(buf, L"%02u:%02u", st.wHour, st.wMinute);
+            addCand(buf, L"時刻", false, false, false, false);
+            wsprintfW(buf, L"%u時%u分", st.wHour, st.wMinute);
+            addCand(buf, L"時刻", false, false, false, false);
+            return;
+        }
+
+        if (reading == L"にちじ" || reading == L"たいむすたんぷ") {
+            SYSTEMTIME st = {};
+            GetLocalTime(&st);
+            wchar_t buf[64] = {};
+            if (reading == L"たいむすたんぷ") {
+                wsprintfW(buf, L"%04u-%02u-%02u %02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+                addCand(buf, L"タイムスタンプ", false, false, false, false);
+                wsprintfW(buf, L"%04u%02u%02u_%02u%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+                addCand(buf, L"タイムスタンプ", false, false, false, false);
+                wsprintfW(buf, L"%04u%02u%02u", st.wYear, st.wMonth, st.wDay);
+                addCand(buf, L"タイムスタンプ", false, false, false, false);
+            } else {
+                wsprintfW(buf, L"%u年%u月%u日 %02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+                addCand(buf, L"日時", false, false, false, false);
+                wsprintfW(buf, L"%04u/%02u/%02u %02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+                addCand(buf, L"日時", false, false, false, false);
+            }
+            return;
+        }
+
+        if (reading == L"ことし" || reading == L"らいねん" || reading == L"きょねん") {
+            SYSTEMTIME st = {};
+            GetLocalTime(&st);
+            int y = (int)st.wYear + (reading == L"らいねん" ? 1 : (reading == L"きょねん" ? -1 : 0));
+            wchar_t buf[32] = {};
+            wsprintfW(buf, L"%d年", y);
+            addCand(buf, L"西暦", false, false, false, false);
+            if (y >= 2019) {
+                wsprintfW(buf, L"令和%d年", y - 2018);
+                addCand(buf, L"和暦", false, false, false, false);
+            }
+            return;
+        }
+
+        if (reading == L"こんげつ" || reading == L"らいげつ" || reading == L"せんげつ") {
+            SYSTEMTIME st = {};
+            GetLocalTime(&st);
+            int y = (int)st.wYear;
+            int m = (int)st.wMonth + (reading == L"らいげつ" ? 1 : (reading == L"せんげつ" ? -1 : 0));
+            if (m > 12) { m = 1; ++y; }
+            else if (m < 1) { m = 12; --y; }
+            wchar_t buf[32] = {};
+            wsprintfW(buf, L"%d年%d月", y, m);
+            addCand(buf, L"日時", false, false, false, false);
+            wsprintfW(buf, L"%d月", m);
+            addCand(buf, L"日時", false, false, false, false);
+            return;
+        }
+
+        if (reading == L"こんげつまつ" || reading == L"らいげつまつ" || reading == L"ことしまつ") {
+            SYSTEMTIME st = {};
+            GetLocalTime(&st);
+            int y = (int)st.wYear;
+            int m = (int)st.wMonth;
+            if (reading == L"らいげつまつ") { if (++m > 12) { m = 1; ++y; } }
+            else if (reading == L"ことしまつ") { m = 12; }
+            auto daysInMonth = [](int yr, int mo) -> int {
+                static const int kDays[12] = { 31,28,31,30,31,30,31,31,30,31,30,31 };
+                int d = kDays[(mo - 1) % 12];
+                if (mo == 2 && ((yr % 4 == 0 && yr % 100 != 0) || (yr % 400 == 0))) d = 29;
+                return d;
+            };
+            int lastDay = daysInMonth(y, m);
+            wchar_t buf[64] = {};
+            wsprintfW(buf, L"%d年%d月%d日", y, m, lastDay);
+            addCand(buf, L"日時", false, false, false, false);
+            wsprintfW(buf, L"%04d/%02d/%02d", y, m, lastDay);
+            addCand(buf, L"日時", false, false, false, false);
+            return;
+        }
+
+        if (reading == L"いそ") {
+            SYSTEMTIME st = {};
+            GetLocalTime(&st);
+            wchar_t buf[64] = {};
+            wsprintfW(buf, L"%04u-%02u-%02uT%02u:%02u:%02u+09:00", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+            addCand(buf, L"ISO8601", false, false, false, false);
+            wsprintfW(buf, L"%04u-%02u-%02u", st.wYear, st.wMonth, st.wDay);
+            addCand(buf, L"ISO8601", false, false, false, false);
+            return;
+        }
+
+        if (reading == L"ゆにっくす") {
+            FILETIME ft = {};
+            GetSystemTimeAsFileTime(&ft);
+            ULARGE_INTEGER uli = {};
+            uli.LowPart = ft.dwLowDateTime;
+            uli.HighPart = ft.dwHighDateTime;
+            unsigned long long unixSec = (uli.QuadPart - 116444736000000000ULL) / 10000000ULL;
+            addCand(std::to_wstring(unixSec), L"Unix時刻", false, false, false, false);
+            return;
+        }
+
+        if (reading == L"こんしゅう" || reading == L"らいしゅう" || reading == L"せんしゅう") {
+            SYSTEMTIME stNow = {};
+            GetLocalTime(&stNow);
+            int deltaMon = (stNow.wDayOfWeek == 0) ? -6 : (1 - (int)stNow.wDayOfWeek);
+            if (reading == L"らいしゅう") deltaMon += 7;
+            else if (reading == L"せんしゅう") deltaMon -= 7;
+            auto getDate = [&](int dayOff) -> SYSTEMTIME {
+                FILETIME ft = {};
+                SystemTimeToFileTime(&stNow, &ft);
+                ULARGE_INTEGER uli = { ft.dwLowDateTime, ft.dwHighDateTime };
+                uli.QuadPart = (ULONGLONG)((int64_t)uli.QuadPart + (int64_t)dayOff * 86400LL * 10000000LL);
+                ft.dwLowDateTime = uli.LowPart; ft.dwHighDateTime = uli.HighPart;
+                SYSTEMTIME st = {};
+                FileTimeToSystemTime(&ft, &st);
+                return st;
+            };
+            SYSTEMTIME mon = getDate(deltaMon);
+            SYSTEMTIME sun = getDate(deltaMon + 6);
+            wchar_t buf[64] = {};
+            wsprintfW(buf, L"%u/%u(月)〜%u/%u(日)", mon.wMonth, mon.wDay, sun.wMonth, sun.wDay);
+            addCand(buf, L"週間", false, false, false, false);
+            return;
+        }
+
+        // Bidirectional Era Converter: 西暦 (e.g. "2026ねん") -> 和暦 ("令和8年") & 和暦 ("れいわ8ねん"/"へいせい12ねん"/"しょうわ60ねん") -> 西暦!
+        if (reading.size() >= 6 && reading.size() <= 8 && reading.compare(reading.size() - 2, 2, L"ねん") == 0) {
+            std::wstring yp = reading.substr(0, reading.size() - 2);
+            bool allDig = !yp.empty();
+            for (wchar_t c : yp) if (c < L'0' || c > L'9') { allDig = false; break; }
+            if (allDig && yp.size() == 4) {
+                int y = _wtoi(yp.c_str());
+                wchar_t buf[32] = {};
+                if (y >= 2019 && y <= 2100) {
+                    if (y == 2019) wcscpy_s(buf, L"令和元年");
+                    else wsprintfW(buf, L"令和%d年", y - 2018);
+                    addCand(buf, L"和暦", false, false, false, false);
+                } else if (y >= 1989 && y <= 2018) {
+                    if (y == 1989) wcscpy_s(buf, L"平成元年");
+                    else wsprintfW(buf, L"平成%d年", y - 1988);
+                    addCand(buf, L"和暦", false, false, false, false);
+                } else if (y >= 1926 && y <= 1988) {
+                    if (y == 1926) wcscpy_s(buf, L"昭和元年");
+                    else wsprintfW(buf, L"昭和%d年", y - 1925);
+                    addCand(buf, L"和暦", false, false, false, false);
+                }
+            }
+        }
+        auto tryWarekiToSeireki = [&](const wchar_t* prefix, int baseYear, const wchar_t* kanjiEra) {
+            size_t plen = wcslen(prefix);
+            if (reading.size() <= plen + 2) return;
+            if (reading.compare(0, plen, prefix) != 0) return;
+            if (reading.compare(reading.size() - 2, 2, L"ねん") != 0) return;
+            std::wstring np = reading.substr(plen, reading.size() - plen - 2);
+            int eraYr = 0;
+            if (np == L"がん" || np == L"1") eraYr = 1;
+            else {
+                bool allD = !np.empty();
+                for (wchar_t c : np) if (c < L'0' || c > L'9') { allD = false; break; }
+                if (!allD) return;
+                eraYr = _wtoi(np.c_str());
+            }
+            if (eraYr >= 1 && eraYr <= 99) {
+                wchar_t buf[32] = {};
+                wsprintfW(buf, L"%s%d年", kanjiEra, eraYr);
+                addCand(eraYr == 1 ? (std::wstring(kanjiEra) + L"元年") : std::wstring(buf), L"和暦", false, false, false, false);
+                wsprintfW(buf, L"%d年", baseYear + eraYr);
+                addCand(buf, L"西暦換算", false, false, false, false);
+            }
+        };
+        tryWarekiToSeireki(L"れいわ", 2018, L"令和");
+        tryWarekiToSeireki(L"へいせい", 1988, L"平成");
+        tryWarekiToSeireki(L"しょうわ", 1925, L"昭和");
+
+        // Dynamic comma-formatted numbers, Kanji numerals & currency (e.g. "10000" -> "10,000", "1万"; "3000えん" -> "3,000円", "3,300円(税込)")
+        if (rawAscii.size() >= 2 && rawAscii.size() <= 12) {
+            bool allDigits = true;
+            for (wchar_t c : rawAscii) {
+                if (c < L'0' || c > L'9') { allDigits = false; break; }
+            }
+            if (allDigits && rawAscii[0] != L'0') {
+                if (rawAscii.size() >= 4) {
+                    addCand(FormatWithCommas(rawAscii), L"桁区切り", false, false, false, false);
+                }
+                unsigned long long val = _wcstoui64(rawAscii.c_str(), nullptr, 10);
+                if (val >= 10000ULL && val % 10000ULL == 0) {
+                    addCand(std::to_wstring(val / 10000ULL) + L"万", L"数値", false, false, false, false);
+                }
+                if (val >= 10 && val <= 9999) {
+                    static const wchar_t* kKanDig[10] = { L"", L"一", L"二", L"三", L"四", L"五", L"六", L"七", L"八", L"九" };
+                    std::wstring ks;
+                    unsigned long long t = val / 1000, h = (val / 100) % 10, te = (val / 10) % 10, o = val % 10;
+                    if (t > 0) { if (t > 1) ks += kKanDig[t]; ks += L"千"; }
+                    if (h > 0) { if (h > 1) ks += kKanDig[h]; ks += L"百"; }
+                    if (te > 0) { if (te > 1) ks += kKanDig[te]; ks += L"十"; }
+                    if (o > 0) ks += kKanDig[o];
+                    if (!ks.empty()) addCand(ks, L"漢数字", false, false, false, false);
+                }
+            }
+            // Japanese 7-digit Postal Code formatter & major city lookup (e.g. "1000001" -> "〒100-0001", "東京都千代田区千代田")
+            if (allDigits && rawAscii.size() == 7) {
+                std::wstring dashed = rawAscii.substr(0, 3) + L"-" + rawAscii.substr(3);
+                addCand(L"〒" + dashed, L"郵便番号", false, false, false, false);
+                addCand(dashed, L"郵便番号", false, false, false, false);
+                struct ZipRow { std::wstring_view zip; const wchar_t* addr; };
+                static constexpr ZipRow kZips[] = {
+                    { L"1000001", L"東京都千代田区千代田" }, { L"1000005", L"東京都千代田区丸の内" },
+                    { L"1010021", L"東京都千代田区外神田" }, { L"1040061", L"東京都中央区銀座" },
+                    { L"1060032", L"東京都港区六本木" }, { L"1500001", L"東京都渋谷区神宮前" },
+                    { L"1500002", L"東京都渋谷区渋谷" }, { L"1600022", L"東京都新宿区新宿" },
+                    { L"1700013", L"東京都豊島区東池袋" }, { L"2200011", L"神奈川県横浜市西区高島" },
+                    { L"0600001", L"北海道札幌市中央区北一条西" }, { L"9800021", L"宮城県仙台市青葉区中央" },
+                    { L"4500002", L"愛知県名古屋市中村区名駅" }, { L"5300001", L"大阪府大阪市北区梅田" },
+                    { L"5420076", L"大阪府大阪市中央区難波" }, { L"6008216", L"京都府京都市下京区東塩小路町" },
+                    { L"6500001", L"兵庫県神戸市中央区加納町" }, { L"7300011", L"広島県広島市中区基町" },
+                    { L"8120011", L"福岡県福岡市博多区博多駅前" }, { L"9000015", L"沖縄県那覇市久茂地" }
+                };
+                for (const auto& zr : kZips) {
+                    if (zr.zip == rawAscii) {
+                        addCand(zr.addr, L"住所", false, false, false, false);
+                        break;
+                    }
+                }
+            }
+        }
+        if (reading.size() >= 5 && reading.size() <= 14 && reading.compare(reading.size() - 2, 2, L"えん") == 0) {
+            std::wstring numPart = reading.substr(0, reading.size() - 2);
+            bool allDigits = !numPart.empty();
+            for (wchar_t c : numPart) {
+                if (c < L'0' || c > L'9') { allDigits = false; break; }
+            }
+            if (allDigits && numPart[0] != L'0') {
+                if (numPart.size() >= 4) {
+                    addCand(FormatWithCommas(numPart) + L"円", L"金額", false, false, false, false);
+                }
+                unsigned long long val = _wcstoui64(numPart.c_str(), nullptr, 10);
+                if (val >= 100 && val <= 100000000ULL) {
+                    unsigned long long taxIn = (val * 110ULL) / 100ULL;
+                    addCand(FormatWithCommas(std::to_wstring(taxIn)) + L"円(税込)", L"税込10%", false, false, false, false);
+                }
+            }
+        }
+        // Dynamic units: 100ぱーせんと -> 100%, 36.5ど -> 36.5℃, 5きろ -> 5km/5kg, 100どる -> $100
+        auto tryNumUnit = [&](const wchar_t* suffix, const wchar_t* unit1, const wchar_t* unit2, bool prefixSym = false) {
+            size_t slen = wcslen(suffix);
+            if (reading.size() <= slen || reading.compare(reading.size() - slen, slen, suffix) != 0) return;
+            std::wstring numPart = reading.substr(0, reading.size() - slen);
+            bool valid = !numPart.empty();
+            for (wchar_t c : numPart) {
+                if (!((c >= L'0' && c <= L'9') || c == L'.')) { valid = false; break; }
+            }
+            if (!valid) return;
+            if (prefixSym) {
+                addCand(std::wstring(unit1) + numPart, L"単位", false, false, false, false);
+                if (unit2 && unit2[0]) addCand(numPart + unit2, L"単位", false, false, false, false);
+            } else {
+                addCand(numPart + unit1, L"単位", false, false, false, false);
+                if (unit2 && unit2[0]) addCand(numPart + unit2, L"単位", false, false, false, false);
+            }
+        };
+        tryNumUnit(L"ぱーせんと", L"%", L"％");
+        tryNumUnit(L"ど", L"℃", L"度");
+        tryNumUnit(L"きろ", L"km", L"kg");
+        tryNumUnit(L"どる", L"$", L"ドル", true);
+        tryNumUnit(L"まん", L"万", L"");
+        tryNumUnit(L"おく", L"億", L"");
+    }
+
+    // Semantic Emoji, Kaomoji & Math/Tech Symbol Suggestions (80+ entries, added cleanly AFTER #1 Kanji/Kana word!)
+    template<typename Fn>
+    static void AddSemanticEmojiAndSymbols(const std::wstring& reading, Fn&& addCand) {
+        struct EmojiRow { std::wstring_view key; const wchar_t* s1; const wchar_t* s2; };
+        static constexpr EmojiRow kEmojis[] = {
+            { L"みぎ", L"→", L"➡" }, { L"ひだり", L"←", L"⬅" },
+            { L"うえ", L"↑", L"⬆" }, { L"した", L"↓", L"⬇" },
+            { L"やじるし", L"→", L"←" }, { L"ちぇっく", L"✅", L"☑" },
+            { L"まる", L"⭕", L"○" }, { L"ばつ", L"❌", L"×" },
+            { L"けいこく", L"⚠️", L"⚠" }, { L"ひらめき", L"💡", L"✨" },
+            { L"えがお", L"😊", L"( ˘ω˘ )" }, { L"わらい", L"😂", L"🤣" },
+            { L"ぴえん", L"🥺", L"🥹" }, { L"はーと", L"❤️", L"💖" },
+            { L"ほし", L"⭐", L"✨" }, { L"はくしゅ", L"👏", L"🙌" },
+            { L"おいわい", L"🎉", L"🎊" }, { L"ほのお", L"🔥", L"" },
+            { L"きらきら", L"✨", L"🌟" }, { L"おねがい", L"🙏", L"🙇" },
+            { L"かんしゃ", L"🙏", L"💐" }, { L"おつかれ", L"☕", L"👏" },
+            { L"おめ", L"🎉", L"🎂" }, { L"かんぱい", L"🍻", L"🥂" },
+            // Kaomoji & expressive chat
+            { L"かおもじ", L"(・∀・)", L"(´・ω・`)" }, { L"おじぎ", L"m(_ _)m", L"( ´∀｀)ゞ" },
+            { L"ばんざい", L"\\(^o^)/", L"ヽ(=´▽`=)ﾉ" }, { L"しょぼん", L"(´・ω・`)", L"(´；ω；`)" },
+            { L"きらーん", L"(✧ω✧)", L"(☆∀☆)" }, { L"てへ", L"(・ω<)", L"(ﾉ≧ڡ≦)" },
+            { L"わーい", L"ヽ(´▽｀)/", L"(*ﾟ▽ﾟ*)" }, { L"なき", L"(´；ω；`)", L"😭" },
+            { L"あせ", L"(;´д｀)", L"😅" }, { L"おどろき", L"(ﾟдﾟ)!", L"😲" },
+            { L"ねむい", L"(˘ω˘)ｽﾔｧ", L"😴" }, { L"おっけー", L"👌", L"( ･ㅂ･)و ̑̑" },
+            { L"りょうかい", L"🫡", L"(｀･ω･´)ゞ" }, { L"ありがとう", L"🙏", L"(*´∀人)" },
+            { L"ごめん", L"🙇", L"m(_ _)m" }, { L"おめでとう", L"🎉", L"(*^▽^)/★*☆♪" },
+            { L"がんばれ", L"💪", L"(و •̀ ᴗ •́ )و" }, { L"よろしく", L"🙇", L"(*´▽｀*)" },
+            { L"おやすみ", L"🌙", L"(˘ω˘)" }, { L"おはよう", L"☀️", L"( ´ ▽ ` )ﾉ" },
+            { L"ばいばい", L"👋", L"( ´Д｀)ﾉ~" }, { L"いかり", L"💢", L"(#ﾟДﾟ)" },
+            // Everyday objects & status
+            { L"めも", L"📝", L"🗒️" }, { L"めーる", L"📧", L"✉️" },
+            { L"でんわ", L"📞", L"📱" }, { L"ぱそこん", L"💻", L"🖥️" },
+            { L"かぎ", L"🔑", L"🔒" }, { L"ばぐ", L"🐛", L"🐞" },
+            { L"ろけっと", L"🚀", L"" }, { L"かみなり", L"⚡", L"" },
+            { L"おうかん", L"👑", L"🏆" }, { L"ぷれぜんと", L"🎁", L"" },
+            { L"こーひー", L"☕", L"" }, { L"ごはん", L"🍚", L"🍽️" },
+            { L"おんがく", L"🎵", L"🎶" }, { L"かめら", L"📷", L"📸" },
+            { L"はれ", L"☀️", L"🌤️" }, { L"あめ", L"☔", L"🌧️" },
+            { L"ゆき", L"❄️", L"☃️" }, { L"さくら", L"🌸", L"" },
+            // Math & technical symbols
+            { L"むげん", L"∞", L"" }, { L"おおよそ", L"≈", L"≒" },
+            { L"ふとうごう", L"≠", L"≤" }, { L"ぷらすまいなす", L"±", L"" },
+            { L"かける", L"×", L"✕" }, { L"わる", L"÷", L"" },
+            { L"るーと", L"√", L"" }, { L"しぐま", L"Σ", L"σ" },
+            { L"ぱい", L"π", L"" }, { L"でるた", L"Δ", L"δ" },
+            { L"こぴーらいと", L"©", L"" }, { L"とれーどまーく", L"™", L"" },
+            { L"れじすたーど", L"®", L"" }, { L"しぇくしょん", L"§", L"" },
+            { L"まるいち", L"①", L"❶" }, { L"まるに", L"②", L"❷" },
+            { L"まるさん", L"③", L"❸" }, { L"ぽいんと", L"・", L"●" }
+        };
+        for (const auto& row : kEmojis) {
+            if (row.key == reading) {
+                addCand(row.s1, L"記号・絵文字", false, false, false, false);
+                if (row.s2 && row.s2[0]) addCand(row.s2, L"記号・絵文字", false, false, false, false);
+                return;
+            }
+        }
+    }
+
+    // Katakana -> Official English brand / tech / AI / game name suggestions (120+ entries!)
+    template<typename Fn>
+    static void AddKatakanaEnglishSuggestions(const std::wstring& reading, Fn&& addCand) {
+        struct KataEnRow { std::wstring_view key; const wchar_t* en; };
+        static constexpr KataEnRow kKataEn[] = {
+            // AI & LLM
+            { L"ちゃっとじーぴーてぃー", L"ChatGPT" }, { L"じぇみに", L"Gemini" }, { L"くろーど", L"Claude" },
+            { L"おーぷんえーあい", L"OpenAI" }, { L"あんそろぴっく", L"Anthropic" }, { L"でぃーぷしーく", L"DeepSeek" },
+            { L"ぱーぷれきしてぃ", L"Perplexity" }, { L"はぎんぐふぇいす", L"Hugging Face" },
+            { L"こぱいろっと", L"Copilot" }, { L"あんちぐらびてぃ", L"Antigravity" }, { L"かーそる", L"Cursor" },
+            { L"みっどじゃーにー", L"Midjourney" }, { L"すてーぶるでぃふゅーじょん", L"Stable Diffusion" },
+            // Languages & Frameworks
+            { L"ぱいそん", L"Python" }, { L"たいぷすくりぷと", L"TypeScript" }, { L"じゃばすくりぷと", L"JavaScript" },
+            { L"らすと", L"Rust" }, { L"ごーらんぐ", L"Go" }, { L"すうぃふと", L"Swift" }, { L"ことりん", L"Kotlin" },
+            { L"じゃば", L"Java" }, { L"るびー", L"Ruby" }, { L"ぴーえいちぴー", L"PHP" }, { L"しーしゃーぷ", L"C#" },
+            { L"しーぷらぷら", L"C++" }, { L"りあくと", L"React" }, { L"ねくすとじぇいえす", L"Next.js" },
+            { L"びゅーじぇいえす", L"Vue.js" }, { L"すべるて", L"Svelte" }, { L"あんぎゅらー", L"Angular" },
+            { L"ているうぃんど", L"Tailwind CSS" }, { L"ふらったー", L"Flutter" }, { L"のーどじぇいえす", L"Node.js" },
+            { L"でぃーの", L"Deno" }, { L"ばん", L"Bun" }, { L"ばいと", L"Vite" }, { L"ぱいとーち", L"PyTorch" },
+            { L"てんそるふろー", L"TensorFlow" }, { L"ららべる", L"Laravel" }, { L"じゃんご", L"Django" },
+            { L"ふぁすとえーぴーあい", L"FastAPI" }, { L"えれくとろん", L"Electron" }, { L"たうり", L"Tauri" },
+            // DevOps, Cloud & DB
+            { L"ぎっとはぶ", L"GitHub" }, { L"ぎっとらぼ", L"GitLab" }, { L"どっかー", L"Docker" },
+            { L"くーばねてぃす", L"Kubernetes" }, { L"てらふぉーむ", L"Terraform" }, { L"あんしぶる", L"Ansible" },
+            { L"ぽすぐれ", L"PostgreSQL" }, { L"まいえすきゅーえる", L"MySQL" }, { L"えすきゅーらいと", L"SQLite" },
+            { L"れでぃす", L"Redis" }, { L"もんごでぃーびー", L"MongoDB" }, { L"ぐらふきゅーえる", L"GraphQL" },
+            { L"ばーせる", L"Vercel" }, { L"くらうどふれあ", L"Cloudflare" }, { L"すーぱべーす", L"Supabase" },
+            { L"ふぁいあべーす", L"Firebase" }, { L"すとらいぷ", L"Stripe" }, { L"あずーる", L"Azure" },
+            { L"えーだぶりゅーえす", L"AWS" }, { L"じーしーぴー", L"GCP" }, { L"ぶいえすこーど", L"VS Code" },
+            { L"じぇっとぶれいんず", L"JetBrains" }, { L"りなっくす", L"Linux" }, { L"うぶんつ", L"Ubuntu" },
+            // OS, Hardware & Big Tech
+            { L"うぃんどうず", L"Windows" }, { L"まっくおーえす", L"macOS" }, { L"あんどろいど", L"Android" },
+            { L"あいおーえす", L"iOS" }, { L"くろーむ", L"Chrome" }, { L"えっじ", L"Edge" },
+            { L"さふぁり", L"Safari" }, { L"ふぁいあふぉっくす", L"Firefox" }, { L"ぶれいぶ", L"Brave" },
+            { L"ぐーぐる", L"Google" }, { L"あっぷる", L"Apple" }, { L"まいくろそふと", L"Microsoft" },
+            { L"あまぞん", L"Amazon" }, { L"めた", L"Meta" }, { L"えぬびでぃあ", L"NVIDIA" },
+            { L"いんてる", L"Intel" }, { L"えーえむでぃー", L"AMD" }, { L"そにー", L"SONY" },
+            { L"にんてんどう", L"Nintendo" }, { L"あいふぉん", L"iPhone" }, { L"あいぱっど", L"iPad" },
+            { L"まっくぶっく", L"MacBook" }, { L"ぴくせる", L"Pixel" }, { L"ぎゃらくしー", L"Galaxy" },
+            // Apps, Design, Creative & Social
+            { L"ゆーちゅーぶ", L"YouTube" }, { L"でぃすこーど", L"Discord" }, { L"いんすたぐらむ", L"Instagram" },
+            { L"てぃっくとっく", L"TikTok" }, { L"らいん", L"LINE" }, { L"すらっく", L"Slack" },
+            { L"ずーむ", L"Zoom" }, { L"ちーむず", L"Teams" }, { L"のーしょん", L"Notion" },
+            { L"おぶしでぃあん", L"Obsidian" }, { L"ふぃぐま", L"Figma" }, { L"きゃんば", L"Canva" },
+            { L"ふぉとしょっぷ", L"Photoshop" }, { L"いらすとれーたー", L"Illustrator" },
+            { L"ぷれみあぷろ", L"Premiere Pro" }, { L"あふたーえふぇくつ", L"After Effects" },
+            { L"だびんちりぞるぶ", L"DaVinci Resolve" }, { L"ぶれんだー", L"Blender" },
+            { L"ゆにてぃ", L"Unity" }, { L"あんりあるえんじん", L"Unreal Engine" },
+            { L"おーびーえす", L"OBS Studio" }, { L"ついっち", L"Twitch" }, { L"すぽてぃふぁい", L"Spotify" },
+            { L"ねっとふりっくす", L"Netflix" }, { L"すれっず", L"Threads" }, { L"ぶるーすかい", L"Bluesky" },
+            { L"きーた", L"Qiita" }, { L"ぜん", L"Zenn" }, { L"ぴくしぶ", L"pixiv" }, { L"ぶーす", L"BOOTH" },
+            // Games
+            { L"まいくら", L"Minecraft" }, { L"ばろらんと", L"VALORANT" }, { L"えーぺっくす", L"Apex Legends" },
+            { L"すぷらとぅーん", L"Splatoon" }, { L"ふぉーとないと", L"Fortnite" }, { L"すちーむ", L"Steam" },
+            { L"ぷれいすてーしょん", L"PlayStation" }, { L"えっくすぼっくす", L"Xbox" }, { L"すいっち", L"Switch" }
+        };
+        for (const auto& row : kKataEn) {
+            if (row.key == reading) {
+                addCand(row.en, L"英字表記", false, true, false, false);
+                return;
+            }
+        }
+    }
+
+    // Real-Time Predictive Completion (UserDict -> Learning -> Curated Everyday Phrases -> Net Dict)
+    template<typename Fn>
+    void AddPredictiveCandidates(const std::wstring& reading, bool enableLearning, Fn&& addCand, int maxPred = 4) {
+        if (reading.size() < 2 || reading.size() > 10 || maxPred <= 0) return;
+        for (wchar_t c : reading) {
+            if (!((c >= 0x3041 && c <= 0x3096) || c == L'ー')) return;
+        }
+        int added = 0;
+
+        // 1. User Dictionary prefix predictions (highest personal relevance!)
+        if (!_userDict.empty() && added < maxPred) {
+            for (const auto& kv : _userDict) {
+                if (kv.first.size() > reading.size() &&
+                    kv.first.compare(0, reading.size(), reading) == 0 && !kv.second.empty()) {
+                    addCand(kv.second.back().text, L"予測・辞書", true, false, false, false);
+                    if (++added >= maxPred) return;
+                }
+            }
+        }
+
+        // 2. Learning History prefix predictions
+        if (enableLearning && !_learningDict.empty() && added < maxPred) {
+            for (const auto& kv : _learningDict) {
+                if (kv.first.size() > reading.size() &&
+                    kv.first.compare(0, reading.size(), reading) == 0 && !kv.second.empty()) {
+                    addCand(kv.second.back(), L"予測・学習", false, false, false, true);
+                    if (++added >= maxPred) return;
+                }
+            }
+        }
+
+        // 3. Curated High-Frequency Everyday / Business / Chat / Dev Phrase Predictions (100+ phrases, zero-alloc!)
+        struct PredEntry { std::wstring_view key; const wchar_t* text; };
+        static constexpr PredEntry kPredTable[] = {
+            { L"ありがとう", L"ありがとうございます" },
+            { L"ありがとうございました", L"ありがとうございました" },
+            { L"あしたよろ", L"明日よろしくお願いします" },
+            { L"いじょう", L"以上、よろしくお願いいたします" },
+            { L"いまから", L"今から向かいます" },
+            { L"いってき", L"行ってきます" },
+            { L"いってら", L"行ってらっしゃい" },
+            { L"いつもお", L"いつもお世話になっております" },
+            { L"おかえり", L"おかえりなさい" },
+            { L"おくれて", L"遅れてすみません" },
+            { L"おさきに", L"お先に失礼します" },
+            { L"おせわに", L"お世話になっております" },
+            { L"おつかれ", L"お疲れ様です" },
+            { L"おつかれさまでした", L"お疲れ様でした" },
+            { L"おてすう", L"お手数をおかけしますが" },
+            { L"おねがい", L"お願いします" },
+            { L"おねがいいたします", L"お願いいたします" },
+            { L"おはよう", L"おはようございます" },
+            { L"おまたせ", L"お待たせしました" },
+            { L"おめでとう", L"おめでとうございます" },
+            { L"おやすみ", L"おやすみなさい" },
+            { L"おわりました", L"終わりました" },
+            { L"かいぎお", L"会議お疲れ様でした" },
+            { L"かいぜ", L"改善しました" },
+            { L"かくにん", L"確認しました" },
+            { L"かくにんい", L"確認いたしました" },
+            { L"かくにんお", L"確認お願いします" },
+            { L"かしこま", L"かしこまりました" },
+            { L"かんりょう", L"完了しました" },
+            { L"きょうも", L"今日もよろしくお願いします" },
+            { L"きょうゆう", L"共有ありがとうございます" },
+            { L"げんいん", L"原因を調査中です" },
+            { L"ごかくに", L"ご確認よろしくお願いします" },
+            { L"ごけんとう", L"ご検討よろしくお願いいたします" },
+            { L"ごさしゅ", L"ご査収ください" },
+            { L"ごしょうち", L"ご承知おきください" },
+            { L"ごそうだ", L"ご相談があります" },
+            { L"ごたいお", L"ご対応ありがとうございます" },
+            { L"ごめいわ", L"ご迷惑をおかけしました" },
+            { L"ごへんし", L"ご返信ありがとうございます" },
+            { L"ごめんな", L"ごめんなさい" },
+            { L"ごりょう", L"ご了承ください" },
+            { L"ごれんら", L"ご連絡ありがとうございます" },
+            { L"さいきど", L"再起動してください" },
+            { L"さきほど", L"先ほどはお疲れ様でした" },
+            { L"しつれい", L"失礼します" },
+            { L"しつもん", L"質問があります" },
+            { L"しゅうせ", L"修正しました" },
+            { L"じゅんび", L"準備できました" },
+            { L"しょうち", L"承知しました" },
+            { L"しょうちい", L"承知いたしました" },
+            { L"すみませ", L"すみません" },
+            { L"たいおう", L"対応しました" },
+            { L"たいおうあ", L"対応ありがとうございます" },
+            { L"だいじょう", L"大丈夫です" },
+            { L"たすかり", L"助かります" },
+            { L"ただいま", L"ただいま戻りました" },
+            { L"ちょうさ", L"調査します" },
+            { L"ついかし", L"追加しました" },
+            { L"てすとか", L"テスト完了しました" },
+            { L"でぷろい", L"デプロイ完了しました" },
+            { L"てんぷし", L"添付いたしました" },
+            { L"なにかあ", L"何かあればご連絡ください" },
+            { L"ねんのため", L"念のため確認します" },
+            { L"はあくし", L"把握しました" },
+            { L"ひきつづ", L"引き続きよろしくお願いします" },
+            { L"びるどか", L"ビルド完了しました" },
+            { L"ぷるりく", L"プルリクエスト作成しました" },
+            { L"へんしん", L"返信遅れてすみません" },
+            { L"ほんじつ", L"本日はありがとうございました" },
+            { L"まーじし", L"マージしました" },
+            { L"またれん", L"また連絡します" },
+            { L"もうすぐ", L"もうすぐ着きます" },
+            { L"もうしわ", L"申し訳ありません" },
+            { L"もうしわけご", L"申し訳ございません" },
+            { L"もんだい", L"問題ありません" },
+            { L"よろしく", L"よろしくお願いします" },
+            { L"よろしくお願いいたします", L"よろしくお願いいたします" },
+            { L"りょうか", L"了解です" },
+            { L"りょうかい", L"了解しました" },
+            { L"れびゅー", L"レビューお願いします" },
+            { L"わかりま", L"分かりました" }
+        };
+        // Note: scan small constexpr table (fits in cache lines, < 100 nanoseconds, zero sort fragility!)
+        for (const auto& pe : kPredTable) {
+            if (pe.key.size() >= reading.size() &&
+                pe.key.compare(0, reading.size(), reading) == 0) {
+                addCand(pe.text, L"予測", false, false, false, false);
+                if (++added >= maxPred) return;
+            }
+        }
+
+        // 4. Net / YouTuber / VTuber & Extra Practical Domain binary dict prefix prediction (reading.size() >= 3)
+        if (_mappedExtra.IsOpen() && reading.size() >= 3 && added < maxPred) {
+            std::vector<MappedCandEntry> exPrefs;
+            if (_mappedExtra.LookupPrefix(reading, exPrefs, (size_t)(maxPred - added))) {
+                for (const auto& ep : exPrefs) {
+                    addCand(ep.text, L"予測・実用", false, false, false, false);
+                    if (++added >= maxPred) return;
+                }
+            }
+        }
+        if (_mappedNet.IsOpen() && reading.size() >= 3 && added < maxPred) {
+            std::vector<MappedCandEntry> netPrefs;
+            if (_mappedNet.LookupPrefix(reading, netPrefs, (size_t)(maxPred - added))) {
+                for (const auto& np : netPrefs) {
+                    addCand(np.text, L"予測・ネット", false, false, false, false);
+                    if (++added >= maxPred) return;
+                }
+            }
+        }
+    }
+
+    static bool IsParticle1Char(wchar_t c) {
+        switch (c) {
+            case L'は': case L'が': case L'を': case L'に': case L'で':
+            case L'と': case L'の': case L'も': case L'へ': case L'や':
+            case L'か': case L'ね': case L'よ': case L'て': case L'な':
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static bool IsSymbolOnly(const std::wstring& s) {
+        if (s.empty()) return false;
+        for (wchar_t c : s) {
+            if ((c >= 0x3041 && c <= 0x3096) || (c >= 0x30A1 && c <= 0x30FA) ||
+                (c >= 0x4E00 && c <= 0x9FFF) || (c >= L'0' && c <= L'9') ||
+                (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static bool ContainsAnyDigit(const std::wstring& s) {
+        for (wchar_t c : s) {
+            if ((c >= L'0' && c <= L'9') || (c >= L'０' && c <= L'９')) return true;
+        }
+        return false;
+    }
+
+    static bool IsSyntheticMixedKanaJunk(const std::wstring& s) {
+        // Detects auto-generated half-kanji + small-kana fragments like "会しゃ", "介しゃ", "解しゃ"
+        if (s.size() < 3) return false;
+        wchar_t last = s.back();
+        if (last == L'ゃ' || last == L'ゅ' || last == L'ょ') {
+            wchar_t prev = s[s.size() - 2];
+            if (prev >= 0x3041 && prev <= 0x3096 && HasKanjiChar(s)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static int EverydayCandidateRankScore(const std::wstring& reading, const std::wstring& text, const std::wstring& ann, bool readingHasDigit) {
+        int score = 0;
+        if (IsSymbolOnly(text) || ann == L"絵文字" || ann == L"記号") {
+            score += 95;
+        } else {
+            if (IsSyntheticMixedKanaJunk(text)) score += 75;
+            if (!readingHasDigit && ContainsAnyDigit(text)) score += 65;
+            if (ann == L"法律" || ann == L"沖縄" || ann == L"古語" || ann == L"旧字") score += 55;
+            else if (ann == L"人名" || ann == L"地名" || ann == L"駅名") score += 45;
+            else if (ann == L"連想") score += 30;
+            else if (ann == L"複合") score += 15;
+            else if (ann == L"活用" && reading.size() <= 2) score += 20; // Demote rare 2-char auto-inflected forms (e.g. 言ち/果ち) behind nouns!
+            // Slightly prefer Kanji/common spelling over raw exact hiragana duplicate in system dict (unless natural hiragana word)
+            if (text == reading && !IsNaturalHiraganaWord(reading)) score += 12;
+        }
+        return score;
+    }
+
+    bool ViterbiDecode(const std::wstring& reading, std::vector<ViterbiNode>& outPath,
+                       bool afterPrecedingNoun = false, bool enableLearning = true,
+                       const std::unordered_set<std::wstring>* penalizedSurfaces = nullptr) const {
+        outPath.clear();
+        size_t n = reading.size();
+        if (n == 0 || n > 96) return false;
+
+        static const std::unordered_set<std::wstring> kParticles1 = {
+            L"は", L"が", L"を", L"に", L"で", L"と", L"の", L"も", L"へ", L"や", L"か", L"ね", L"よ"
+        };
+        static const std::unordered_set<std::wstring> kParticles2 = {
+            L"から", L"まで", L"より", L"ので", L"のに", L"けど", L"には", L"では",
+            L"とは", L"への", L"での", L"って", L"だけ", L"しか", L"など", L"かも",
+            L"ても", L"でも", L"だよ", L"だね", L"かな", L"だし", L"じゃん",
+            L"との", L"とか", L"んだ"
+        };
+        static const std::unordered_set<std::wstring> kAuxWords = {
+            L"です", L"ます", L"した", L"して", L"ない", L"ある", L"いる", L"する",
+            L"れる", L"たい", L"なる", L"くる", L"きた", L"きて", L"なく",
+            L"すぎ", L"てる", L"てた", L"ちゃう", L"のか", L"んだ", L"やつ",
+            L"ている", L"てある", L"ていた", L"ました", L"ません", L"でした", L"だった",
+            L"だろう", L"できる", L"できた", L"なった", L"なって", L"られる", L"させる",
+            L"される", L"された", L"されて", L"すぎる", L"すぎて", L"すぎた", L"ちゃった",
+            L"なのか", L"ようか", L"そうか", L"こうか", L"てんだ", L"んだよ", L"んだね",
+            L"やすい", L"にくい", L"だけど", L"ほしい",
+            L"でしょう", L"ください", L"なくて", L"なくても", L"ように", L"ような",
+            L"しました", L"します", L"なります", L"なりました", L"できます", L"できました",
+            L"できません", L"しています", L"していました", L"してください", L"ませんでした",
+            L"しやすい", L"しにくい", L"んだけど", L"だけどな", L"んだよね", L"ついてた",
+            L"あったら", L"んだけどな", L"んだけどね", L"かもしれない",
+            L"てしまう", L"てしまった", L"てしまいます", L"ていました",
+            L"てみる", L"てみた", L"てみて", L"ておく", L"ておいた",
+            L"てくる", L"てきた", L"ていく", L"ていった",
+            L"てもらう", L"てもらった", L"てくれる", L"てくれた",
+            L"てあげる", L"てあげた", L"ていただく", L"ていただいた",
+            L"ていただけますか", L"させていただく", L"させていただきました",
+            L"かもしれません", L"なければいけない", L"なければならない",
+            L"でしょうか", L"ませんか", L"について", L"にとって",
+            L"によって", L"に対して", L"において", L"ばかり", L"ながら",
+            // pre.13 sim: inflection tails that the lattice used to emit as nouns/names (頼まレタ, 満足して以内,
+            // 整理島庄, 掃除を設楽). "かった" is deliberately absent: it collides with 買った.
+            L"れた", L"られた", L"いない", L"いなかった", L"なかった", L"しましょう", L"ましょう",
+            L"したら", L"ましょうか",
+            // 10k sim: 教えても|雷魔した -> 教えて|もらいました
+            L"もらいました", L"もらいます", L"もらえますか", L"もらえる", L"もらえない", L"もらえた",
+            L"に関して", L"として", L"としても", L"だけでなく", L"ばかりでなく",
+            L"にもかかわらず", L"にあたって", L"にかけて", L"をめぐって",
+            L"を通じて", L"を通して", L"をもとに", L"に基づき", L"に向けて",
+            L"に応じて", L"に従って", L"に伴って", L"に比べて", L"に加えて",
+            L"に限らず", L"をはじめ", L"てみませんか", L"ておきます",
+            L"ておきました", L"ていただけます", L"ていただきたい",
+            L"ておいて", L"ておくね", L"てほしい", L"てほしかった",
+            L"てよかった", L"てみるね", L"てみたよ", L"じゃないかな",
+            L"と思います", L"と思いました", L"いただけますでしょうか",
+            L"たのに", L"てたのに", L"ないよ", L"ないね", L"ないな",
+            L"てみよう", L"ていこう", L"てきたな", L"てきます", L"てきて",
+            L"ていく", L"ていった", L"ておこう", L"ておきます", L"ておく",
+            L"すぎない", L"すぎないで", L"すぎないでね", L"ちゃった",
+            L"いただき", L"いただく", L"いただきました", L"おかけ", L"おかけして",
+            L"なかった", L"れなかった", L"られなかった", L"けなかった", L"せなかった", L"てなかった", L"めなかった", L"べなかった",
+            L"じゃない", L"じゃないか", L"じゃないかな", L"じゃないよ", L"じゃないね",
+            L"んだろう", L"んだよね", L"くれない", L"くれないか", L"くれないかな", L"くれなかった",
+            L"ていたら", L"いたら", L"だったら", L"ながら"
+        };
+
+        // DP state per position & POS node kind (8 states: 0=BOS, 1=User/Learn, 2=Noun, 3=Particle, 4=Aux, 5=Unknown, 6=VerbAdj, 7=Prefix)
+        const int INF = 1000000000;
+        struct DpCell {
+            int cost = 1000000000;
+            size_t prevPos = 0;
+            int prevKind = 0;
+            ViterbiNode node;
+        };
+        std::vector<std::array<DpCell, 8>> dp(n + 1);
+        dp[0][afterPrecedingNoun ? 2 : 0].cost = 0;
+
+        uint8_t relaxCtx = 0; // tag for the nodes relax() writes (ViterbiNode::ctx)
+        // Zero-substr relax: only stores (start, end) indices; reading.substr() is materialized ONLY during backtracking!
+        auto relax = [&](size_t i, size_t j, const std::wstring& surf, int kind, int wordCost) {
+            if (penalizedSurfaces && (kind == 2 || kind == 6) && penalizedSurfaces->count(surf) > 0) {
+                wordCost += 460; // Divert for N-best lattice alternative!
+            }
+            // v1.2.0-pre.13: pick the best predecessor state FIRST, then write the cell (and copy `surf`) at most ONCE
+            // (previously the surface string could be re-assigned up to 8 times per relax call).
+            int bestTotal = INF;
+            int bestPk = -1;
+            for (int pk = 0; pk < 8; ++pk) {
+                int prevCost = dp[i][pk].cost;
+                if (prevCost >= INF) continue;
+                int total = prevCost + ViterbiTransitionCost(pk, kind) + wordCost;
+                // 10k sim: a case particle を/が/は is never directly followed by another particle
+                // (ミルクティーをの|みながら -> を|飲みながら, 152 DEV sentences with MS-IME off).
+                if (kind == 3 && pk == 3) {
+                    const std::wstring& ps = dp[i][3].node.surface;
+                    if (ps == L"を" || ps == L"が" || ps == L"は") total += 700;
+                }
+                if (total < bestTotal) {
+                    bestTotal = total;
+                    bestPk = pk;
+                }
+            }
+            auto& cell = dp[j][kind];
+            if (bestPk >= 0 && bestTotal < cell.cost) {
+                cell.cost = bestTotal;
+                cell.prevPos = i;
+                cell.prevKind = bestPk;
+                cell.node.start = i;
+                cell.node.end = j;
+                cell.node.surface = surf;
+                cell.node.kind = kind;
+                cell.node.ctx = relaxCtx;
+            }
+        };
+
+        // Reusable string buffers to eliminate O(N*20) heap allocations in inner loop!
+        std::wstring sub;
+        sub.reserve(24);
+        std::wstring topSurf;
+        topSurf.reserve(24);
+        std::wstring lmKeyBuf;
+        lmKeyBuf.reserve(48);
+        const bool hasUserDict = !_userDict.empty();
+        const bool hasLearnDict = enableLearning && !_learningDict.empty();
+        const bool hasLm = _mappedLm.IsOpen();
+        // Lengths up to this floor are never pruned: hash-table sources (aux words, particles, subsidiary verbs,
+        // frequent-top overrides, contextual rules, user/learning/bigram dictionaries) have no prefix index.
+        const size_t kPruneFloor = std::max<size_t>({ (size_t)10, FrequentTopMaxKeyLen(), _maxDynKeyLen });
+
+        for (size_t i = 0; i < n; ++i) {
+            bool anyReachable = false;
+            for (int pk = 0; pk < 8; ++pk) {
+                if (dp[i][pk].cost < INF) { anyReachable = true; break; }
+            }
+            if (!anyReachable) continue;
+
+            // Atomic non-hiragana run fast path!
+            // Never split already-converted Kanji (運転), Katakana (ドライブ), ASCII, or typed symbols (( ) ? !) into 1-char junk!
+            wchar_t ch0 = reading[i];
+            auto isHiraChar = [](wchar_t c) { return (c >= 0x3041 && c <= 0x3096) || c == 0x30FC; };
+            auto isKataChar = [](wchar_t c) { return (c >= 0x30A1 && c <= 0x30FA) || c == 0x30FC; };
+            auto isKanjiChar = [](wchar_t c) { return (c >= 0x4E00 && c <= 0x9FFF); };
+            if (!isHiraChar(ch0)) {
+                size_t j = i + 1;
+                if (isKataChar(ch0)) {
+                    while (j < n && isKataChar(reading[j])) ++j;
+                } else if (isKanjiChar(ch0)) {
+                    while (j < n && isKanjiChar(reading[j])) ++j;
+                } else if ((ch0 >= L'0' && ch0 <= L'9') || (ch0 >= L'A' && ch0 <= L'Z') || (ch0 >= L'a' && ch0 <= L'z')) {
+                    while (j < n && ((reading[j] >= L'0' && reading[j] <= L'9') ||
+                                     (reading[j] >= L'A' && reading[j] <= L'Z') ||
+                                     (reading[j] >= L'a' && reading[j] <= L'z') ||
+                                     reading[j] == L'.' || reading[j] == L'_' || reading[j] == L'-')) ++j;
+                }
+                sub.assign(reading.data() + i, j - i);
+                relax(i, j, sub, 2, 120);
+                continue;
+            }
+
+            // Compute best preceding context string at position i for intra-sentence homophone & bigram disambiguation!
+            // If previous node is a 1-char particle (を/に/が/で), combine [prevContent + particle] (e.g. "音楽" + "を" -> "音楽を")!
+            std::wstring leftCtx;
+            if (i > 0) {
+                int bestPk = -1;
+                int bestPrevCost = INF;
+                for (int pk = 1; pk < 8; ++pk) {
+                    if (dp[i][pk].cost < bestPrevCost) {
+                        bestPrevCost = dp[i][pk].cost;
+                        bestPk = pk;
+                    }
+                }
+                if (bestPk >= 1) {
+                    const auto& prevCell = dp[i][bestPk];
+                    if (bestPk == 3 && prevCell.node.surface.size() == 1 && prevCell.prevPos < i) {
+                        const auto& pprev = dp[prevCell.prevPos][prevCell.prevKind];
+                        if (!pprev.node.surface.empty()) {
+                            leftCtx = pprev.node.surface + prevCell.node.surface;
+                        }
+                    } else {
+                        leftCtx = prevCell.node.surface;
+                    }
+                }
+            }
+
+            size_t maxLen = std::min((size_t)20, n - i);
+            // v1.2.0-pre.13: Mozc-style common-prefix pruning. Each mmap / constexpr source reports whether ANY key
+            // still starts with reading[i, i+len). Once a source is dead it is never probed again at this position,
+            // and when every source is dead (and no hash-map user/learn dict can match) the length loop stops.
+            bool jpAlive = true, netAlive = true, extraAlive = true, lmAlive = hasLm, trendAlive = true;
+            const bool jpMapped = _mappedJp.IsOpen();
+            for (size_t len = 1; len <= maxLen; ++len) {
+                sub.assign(reading.data() + i, len);
+                if (len > kPruneFloor &&
+                    jpMapped && !jpAlive && !netAlive && !extraAlive && !lmAlive && !trendAlive &&
+                    !FrequentPhraseHasPrefix(std::wstring_view(sub))) {
+                    break;
+                }
+                // Trending entry for this substring: resolved at most ONCE per (i, len) and shared by 2.5 / 2.6 / 2.7.
+                const AddyTrending::TrendingEntry* subTrend = nullptr;
+                if (len >= 2 && trendAlive) {
+                    subTrend = AddyTrending::FindEx(std::wstring_view(reading.data() + i, len), trendAlive);
+                }
+
+                // 1. User Dictionary (highest priority, lowest cost!)
+                if (hasUserDict) {
+                    auto uit = _userDict.find(sub);
+                    if (uit != _userDict.end() && !uit->second.empty()) {
+                        relax(i, i + len, uit->second.back().text, 1, 80 - (int)len * 55);
+                    }
+                }
+
+                // 2. Learning History (and Intra-Sentence Bigram Learning!)
+                if (hasLearnDict) {
+                    auto lit = _learningDict.find(sub);
+                    if (lit != _learningDict.end() && !lit->second.empty()) {
+                        relax(i, i + len, lit->second.back(), 1, 160 - (int)len * 50);
+                    }
+                    if (!leftCtx.empty() && !_bigramLearn.empty()) {
+                        auto bit = _bigramLearn.find(leftCtx);
+                        if (bit != _bigramLearn.end()) {
+                            auto brit = bit->second.find(sub);
+                            if (brit != bit->second.end() && !brit->second.empty()) {
+                                relax(i, i + len, brit->second, 1, 90 - (int)len * 80);
+                            }
+                        }
+                    }
+                }
+
+                // 2.25. Japanese Subsidiary Verbs (補助動詞) after 'て'/'で' ALWAYS stay Hiragana! (Mozc/ATOK grammar rule!)
+                // e.g. やって+みよう->やってみよう, 伝えて+おきます->伝えておきます, 買って+いく->買っていく, 持って+いこう->持っていこう
+                bool fastMatched = false;
+                // (10k sim: で is the te-form only after ん/い — 読んで/泳いで. 飛行機で|いきます is the particle で + 行きます.)
+                const bool teLeft = !leftCtx.empty() && (leftCtx.back() == L'て' ||
+                    (leftCtx.back() == L'で' && leftCtx.size() >= 2 &&
+                     (leftCtx[leftCtx.size() - 2] == L'ん' || leftCtx[leftCtx.size() - 2] == L'い')));
+                if (teLeft && len >= 2 && len <= 6) {
+                    static const std::unordered_set<std::wstring> kSubsidiaryVerbs = {
+                        L"みる", L"みた", L"みて", L"みよう", L"みます", L"みました",
+                        L"おく", L"おいた", L"おいて", L"おこう", L"おきます", L"おきました",
+                        L"いく", L"いった", L"いって", L"いこう", L"いきます", L"いきました",
+                        L"くる", L"きた", L"きて", L"きます", L"きました",
+                        L"しまう", L"しまった", L"しまって", L"しまいます", L"しまいました",
+                        L"あげる", L"あげた", L"あげて", L"くれる", L"くれた", L"くれて",
+                        L"もらう", L"もらった", L"もらって", L"ほしい", L"ほしかった",
+                        L"いただく", L"いただいた", L"いただきます", L"いただきました"
+                    };
+                    if (kSubsidiaryVerbs.count(sub) > 0) {
+                        relax(i, i + len, sub, 4, 90 - (int)len * 115);
+                        fastMatched = true;
+                    }
+                }
+
+                // 2.3. Intra-Sentence Contextual Homophone Disambiguation & Pre-Trained Statistical Bigram LM (addy_lm.bin)
+                if (!fastMatched && !leftCtx.empty() && len >= 2 && len <= 8) {
+                    topSurf.clear();
+                    if (len <= 5 && LookupContextualHomophone(leftCtx, sub, topSurf)) {
+                        relaxCtx = 1;
+                        relax(i, i + len, topSurf, 6, 110 - (int)len * 115);
+                        relaxCtx = 0;
+                        fastMatched = true;
+                    } else if (hasLm) {
+                        int biBonus = 0;
+                        if (_mappedLm.LookupBigram(leftCtx, sub, topSurf, biBonus, lmKeyBuf)) {
+                            relaxCtx = 2;
+                            relax(i, i + len, topSurf, 6, 620 + biBonus - (int)len * 115);
+                            relaxCtx = 0;
+                            fastMatched = true;
+                        }
+                    }
+                }
+
+                // 2.35. Pre-Trained Statistical Unigram LM Prior (Mozc-style wcost + POS class from addy_lm.bin)
+                // Core everyday words (uniBias <= -200) lock in natural Japanese and block obscure ateji / forced Katakana!
+                if (len > 12) lmAlive = false; // unigram prior is only consulted up to 12 chars
+                if (!fastMatched && lmAlive && len >= 2 && len <= 12) {
+                    int uniBias = 0, uniPos = 2;
+                    topSurf.clear();
+                    if (_mappedLm.LookupUnigramEx(sub, topSurf, uniBias, uniPos, lmAlive)) {
+                        int posKind = (uniPos == 6 || uniPos == 7) ? uniPos : 2;
+                        relaxCtx = 4;
+                        relax(i, i + len, topSurf, posKind, 700 + uniBias - (int)len * 115);
+                        relaxCtx = 0;
+                        if (uniBias <= -200) {
+                            fastMatched = true;
+                        }
+                    }
+                }
+
+                // 2.4. Context-aware frequent Japanese collocations (e.g. かみをきる->髪を切る, しゃしんをとる->写真を撮る)
+                if (!fastMatched && len >= 4 && len <= 18) {
+                    topSurf.clear();
+                    if (LookupFrequentPhrase(sub, topSurf)) {
+                        relaxCtx = 1; // a curated whole-phrase collocation: the words decide each other
+                        relax(i, i + len, topSurf, 2, 120 - (int)len * 115);
+                        relaxCtx = 0;
+                        fastMatched = true;
+                    }
+                }
+
+                // 2.5. Curated Trending / Buzzword / Net Slang Dictionary (ZERO-ALLOC constexpr binary search!)
+                // Only unambiguous non-emoji entries override Viterbi so general words (e.g. 誕生日, 空, 米) stay 100% intact!
+                if (!fastMatched && subTrend && !subTrend->ambiguous) {
+                    topSurf.assign(subTrend->primary);
+                    if (!IsSymbolOnly(topSurf)) {
+                        relaxCtx = 8; // Addy's curated buzzword dictionary (Claude, アルハラ, ギガくる)
+                        relax(i, i + len, topSurf, 2, 380 - (int)len * 115);
+                        relaxCtx = 0;
+                        fastMatched = true;
+                    }
+                }
+
+                // 2.6. Zero-Copy Memory-Mapped YouTuber / VTuber / Net Slang Dictionary (addy_net.bin)
+                // Guard: len >= 3, NEVER emit emoji-only, NEVER hijack substrings starting with a particle,
+                // NEVER override natural hiragana or force unverified pure-Katakana!
+                if (!fastMatched && len >= 3 && netAlive && _mappedNet.IsOpen() && !IsNaturalHiraganaWord(sub)) {
+                    wchar_t fc = sub[0];
+                    bool startsParticle = (fc == L'は' || fc == L'が' || fc == L'を' || fc == L'に' || fc == L'で' || fc == L'の' || fc == L'と');
+                    if (!startsParticle || len >= 5) {
+                        std::wstring_view sv(reading.data() + i, len);
+                        const auto* te = subTrend;
+                        if (te == nullptr || !te->ambiguous) {
+                            topSurf.clear();
+                            if (!LookupFrequentTopOverride(sub, topSurf)) {
+                                topSurf.clear();
+                                if (_mappedNet.LookupTopEx(sv, topSurf, netAlive) && !topSurf.empty() && !IsSymbolOnly(topSurf)) {
+                                    bool badKata = IsPureKatakanaWord(topSurf) && !HasLoanwordMarker(topSurf) && len <= 4;
+                                    if (!badKata) {
+                                        relaxCtx = 16; // net / YouTuber dictionary (ぼっち・ざ・ろっく！)
+                                        relax(i, i + len, topSurf, 2, 560 - (int)len * 115);
+                                        relaxCtx = 0;
+                                        fastMatched = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2.7. Zero-Copy Memory-Mapped Practical / IT / Business / Geo / Idiom Dictionary (addy_extra.bin)
+                if (!fastMatched && len >= 3 && extraAlive && _mappedExtra.IsOpen() && !IsNaturalHiraganaWord(sub)) {
+                    wchar_t fc = sub[0];
+                    bool startsParticle = (fc == L'は' || fc == L'が' || fc == L'を' || fc == L'に' || fc == L'で' || fc == L'の' || fc == L'と');
+                    if (!startsParticle || len >= 5) {
+                        std::wstring_view sv(reading.data() + i, len);
+                        const auto* te = subTrend;
+                        if (te == nullptr || !te->ambiguous) {
+                            topSurf.clear();
+                            if (!LookupFrequentTopOverride(sub, topSurf)) {
+                                topSurf.clear();
+                                if (_mappedExtra.LookupTopEx(sv, topSurf, extraAlive) && !topSurf.empty() && !IsSymbolOnly(topSurf)) {
+                                    bool badKata = IsPureKatakanaWord(topSurf) && !HasLoanwordMarker(topSurf) && len <= 4;
+                                    if (!badKata) {
+                                        relax(i, i + len, topSurf, 2, 570 - (int)len * 115);
+                                        fastMatched = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Particles (1-char O(1) switch & 2-char) + Guarded 1-char Kanji Nouns before case particles!
+                if (len == 1) {
+                    if (IsParticle1Char(reading[i])) {
+                        relax(i, i + 1, sub, 3, 260);
+                    }
+                    // Guarded 1-char Japanese Kanji nouns (e.g. てがいたい->手が痛い, めがつかれた->目が疲れた, ひをつける->火をつける, えがうまい->絵が上手い)
+                    if (i + 1 < n && (i == 0 || dp[i][3].cost < INF)) {
+                        wchar_t nxt = reading[i + 1];
+                        bool nxtCase = (nxt == L'を' || nxt == L'が' || nxt == L'に' || nxt == L'で' || nxt == L'の' || nxt == L'は' || nxt == L'も');
+                        if (nxtCase) {
+                            const wchar_t* k1 = nullptr;
+                            switch (reading[i]) {
+                                case L'て': k1 = L"手"; break;
+                                case L'め': k1 = L"目"; break;
+                                case L'え': if (nxt == L'を' || nxt == L'が' || nxt == L'の' || nxt == L'に' || nxt == L'で') k1 = L"絵"; break;
+                                case L'ひ': if (nxt == L'を' || nxt == L'が' || nxt == L'に') k1 = L"火"; break;
+                                case L'ち': if (nxt == L'が' || nxt == L'を' || nxt == L'の') k1 = L"血"; break;
+                                case L'き': if (nxt == L'を' || nxt == L'が' || nxt == L'に' || nxt == L'の') k1 = L"木"; break;
+                                case L'は': if (nxt == L'を' || nxt == L'が') k1 = L"歯"; break;
+                                case L'い': if (nxt == L'が' || nxt == L'に' || nxt == L'の') k1 = L"胃"; break;
+                                case L'け': if (nxt == L'が' || nxt == L'を' || nxt == L'の') k1 = L"毛"; break;
+                                case L'ね': if (nxt == L'が' || nxt == L'を' || nxt == L'の') k1 = L"根"; break;
+                                case L'ゆ': if (nxt == L'が' || nxt == L'を' || nxt == L'に') k1 = L"湯"; break;
+                                case L'わ': if (nxt == L'を' || nxt == L'が' || nxt == L'の') k1 = L"輪"; break;
+                                case L'な': if (nxt == L'を' || nxt == L'が') k1 = L"名"; break;
+                                default: break;
+                            }
+                            if (k1) {
+                                relax(i, i + 1, k1, 2, 460);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if (len == 2 && kParticles2.count(sub)) {
+                    relax(i, i + 2, sub, 3, 230);
+                }
+
+                // 4. Auxiliaries / Conjugation Endings (expanded up to len <= 10!)
+                if (len >= 2 && len <= 10 && kAuxWords.count(sub)) {
+                    int auxCost = (len == 2) ? 240 : (210 - (int)len * 55);
+                    relax(i, i + len, sub, 4, auxCost);
+                }
+
+                // 4.5. Natural Hiragana pronouns/adverbs (これ/それ/とても/ように etc.)
+                if (len >= 2 && len <= 6 && IsNaturalHiraganaWord(sub)) {
+                    relax(i, i + len, sub, 2, 620 - (int)len * 95);
+                }
+
+                // 5. System / Binary Dictionary Content Word (zero-vector-allocation LookupTop fast path!)
+                if (!fastMatched && len >= 2) {
+                    topSurf.clear();
+                    bool verifiedKata = false;
+                    if (!LookupFrequentTopOverride(sub, topSurf)) {
+                        std::wstring_view subView(reading.data() + i, len);
+                        if (jpMapped) {
+                            if (jpAlive) _mappedJp.LookupTopEx(subView, topSurf, jpAlive, &verifiedKata);
+                        } else {
+                            auto sit = _systemDict.find(sub);
+                            if (sit != _systemDict.end() && !sit->second.empty()) {
+                                topSurf = sit->second[0].text;
+                            }
+                        }
+                    }
+                    if (!topSurf.empty()) {
+                        // Mozc-style cost calibration: unverified dictionary entries start higher than core LM words
+                        // and NEVER get a blind Kanji ateji bonus or hijack everyday Hiragana as forced Katakana!
+                        int wordCost = 1040 - (int)len * 105;
+                        bool isPureKata = IsPureKatakanaWord(topSurf);
+                        if (IsSymbolOnly(topSurf)) {
+                            wordCost += 600; // Never prefer math/emoji symbols (e.g. かける->×) inside sentences!
+                        } else if (!ContainsAnyDigit(sub) && ContainsAnyDigit(topSurf)) {
+                            wordCost += 650; // Never inject mysterious numbers (5日, 7日, 8日, 6, 7) into pure-kana sentences!
+                        } else if (isPureKata) {
+                            // Strongly penalize unverified pure-Katakana (e.g. チャント, ソロソロ, アレバ, ダカラ, タハア)
+                            if (verifiedKata && !IsNaturalHiraganaWord(sub)) {
+                                wordCost += 80; // pre.13 sim: dictionary-first loanword (タイヤ, サイズ, ボタン, マイク)
+                            } else if (!HasLoanwordMarker(topSurf)) {
+                                wordCost += (len <= 3) ? 520 : 280;
+                            } else {
+                                wordCost += 80;
+                            }
+                        } else if (topSurf != sub) {
+                            wordCost -= 10;
+                        }
+
+                        // Avoid rare single-word collisions on [stem + particle] (e.g. きょうは->教派, ねこと->猫戸, へいく->平工)
+                        // Guard: if next char is itself a case particle (e.g. しごと+を), sub is a noun (仕事), NOT stem+particle!
+                        bool nextIsCaseParticle = (i + len < n) &&
+                            (reading[i + len] == L'は' || reading[i + len] == L'が' || reading[i + len] == L'を' ||
+                             reading[i + len] == L'に' || reading[i + len] == L'で' || reading[i + len] == L'へ');
+                        if (!nextIsCaseParticle && len >= 3 &&
+                            (sub.back() == L'は' || sub.back() == L'が' || sub.back() == L'を' ||
+                             sub.back() == L'に' || sub.back() == L'で' || sub.back() == L'へ' ||
+                             sub.back() == L'と' || sub.back() == L'の' || sub.back() == L'も') &&
+                            (topSurf.back() != sub.back() || topSurf == sub)) {
+                            std::wstring_view stemView(reading.data() + i, len - 1);
+                            // pre.13 sim: a loanword whose last mora merely looks like a particle (コスト, ペット,
+                            // プレゼント, アンケート) is not [stem + と/の]; keep the guard when the stem is itself a
+                            // verb / function word (あると, いると, あるの).
+                            bool loanwordWhole = false;
+                            if (isPureKata && sub.back() == L'と' && topSurf.back() == L'ト' &&
+                                (verifiedKata || HasLoanwordMarker(topSurf))) {
+                                std::wstring stemStr(stemView);
+                                std::wstring lmS; int lmB = 0, lmP = 2;
+                                bool stemIsVerb = hasLm && _mappedLm.LookupUnigram(stemStr, lmS, lmB, lmP) && lmP == 6;
+                                loanwordWhole = !stemIsVerb && !IsNaturalHiraganaWord(stemStr) && kAuxWords.count(stemStr) == 0;
+                            }
+                            if (loanwordWhole) {
+                                // no penalty
+                            } else if ((_mappedJp.IsOpen() && _mappedJp.Contains(stemView)) ||
+                                HasSystemWord(std::wstring(stemView)) ||
+                                (hasUserDict && _userDict.find(std::wstring(stemView)) != _userDict.end())) {
+                                wordCost += 520;
+                            }
+                        }
+                        if (len >= 3 && (sub.front() == L'へ' || sub.front() == L'を' || sub.front() == L'は' || sub.front() == L'が') &&
+                            topSurf.front() != sub.front()) {
+                            std::wstring_view tailView(reading.data() + i + 1, len - 1);
+                            if (_mappedJp.IsOpen() && _mappedJp.Contains(tailView)) {
+                                wordCost += 320;
+                            }
+                        }
+
+                        relax(i, i + len, topSurf, 2, wordCost);
+                    }
+                }
+            }
+
+            // 6. Unknown 1-char hiragana fallback (ensures lattice is always connected)
+            sub.assign(reading.data() + i, 1);
+            relax(i, i + 1, sub, 5, 1260);
+        }
+
+        // Backtrack minimum-cost path at position n (8 POS states)
+        int bestKind = -1;
+        int bestCost = INF;
+        for (int k = 1; k < 8; ++k) {
+            if (dp[n][k].cost < bestCost) {
+                bestCost = dp[n][k].cost;
+                bestKind = k;
+            }
+        }
+        if (bestKind < 0) return false;
+
+        size_t pos = n;
+        int k = bestKind;
+        while (pos > 0) {
+            const auto& cell = dp[pos][k];
+            ViterbiNode nd = cell.node;
+            nd.reading = reading.substr(nd.start, nd.end - nd.start);
+            outPath.push_back(std::move(nd));
+            pos = cell.prevPos;
+            k = cell.prevKind;
+        }
+        std::reverse(outPath.begin(), outPath.end());
+        return !outPath.empty();
+    }
+
+    // Convert a Japanese Hiragana span using UserDict + Viterbi DP Lattice + MS-IME
+    std::wstring ConvertJpSpanSmart(const std::wstring& jpKana, bool useMsImeFallback, bool afterPrecedingNoun = false) {
+        if (jpKana.empty()) return jpKana;
+        static const wchar_t kMixedParticles[] = L"はがをにでとのもへや";
+        if (jpKana.size() == 1 && wcschr(kMixedParticles, jpKana[0]) != nullptr) {
+            return jpKana;
+        }
+        // Check exact user dict / learning first
+        auto uit = _userDict.find(jpKana);
+        if (uit != _userDict.end() && !uit->second.empty()) return uit->second.back().text;
+
+        auto lit = _learningDict.find(jpKana);
+        if (lit != _learningDict.end() && !lit->second.empty()) return lit->second.back();
+
+        // Avoid rare single-word noun collisions on [stem + particle] (e.g. きょうは -> 教派 instead of 今日は!)
+        bool endsWithTopicParticle = (jpKana.size() >= 3 && jpKana.back() == L'は' &&
+            HasSystemWord(jpKana.substr(0, jpKana.size() - 1)));
+
+        if (!endsWithTopicParticle && !(afterPrecedingNoun && jpKana.size() >= 2 && wcschr(kMixedParticles, jpKana[0]) != nullptr)) {
+            std::vector<MappedCandEntry> mc;
+            if (_mappedJp.IsOpen() && _mappedJp.Lookup(jpKana, mc, 1) && !mc.empty()) {
+                return mc[0].text;
+            }
+            auto sit = _systemDict.find(jpKana);
+            if (sit != _systemDict.end() && !sit->second.empty()) {
+                return sit->second[0].text;
+            }
+        }
+
+        // Multi-word Japanese span: if any user word appears inside, prefer Viterbi DP!
+        std::vector<ViterbiNode> path;
+        if (ViterbiDecode(jpKana, path, afterPrecedingNoun)) {
+            bool hasUserOrLearn = false;
+            std::wstring vitText;
+            for (const auto& nd : path) {
+                if (nd.kind == 1) hasUserOrLearn = true;
+                vitText += nd.surface;
+            }
+            if (hasUserOrLearn || !useMsImeFallback) {
+                return vitText;
+            }
+            // Otherwise try MS-IME and fall back to Viterbi DP
+            std::wstring msTop;
+            QueryMsIme(jpKana, [&](const std::wstring& t, const std::wstring&) {
+                if (msTop.empty() && !t.empty()) msTop = t;
+            });
+            if (!msTop.empty()) return msTop;
+            return vitText;
+        }
+
+        if (useMsImeFallback && jpKana.size() >= 2) {
+            std::wstring msTop;
+            QueryMsIme(jpKana, [&](const std::wstring& t, const std::wstring&) {
+                if (msTop.empty() && !t.empty()) msTop = t;
+            });
+            if (!msTop.empty()) return msTop;
+        }
+        return jpKana;
+    }
+
+    // Meltype x ATOK Joint JP+EN Mixed Sentence Lattice Converter!
+    // Handles arbitrary multi-segment mixed input like:
+    //   "kyouhagoogledekensaku" -> "今日はGoogleで検索" / "今日はgoogleで検索"
+    //   "PythondeAPIwotukuru"   -> "PythonでAPIを作る"
+    //   "GitHubniPushsuru"      -> "GitHubにPushする"
+    //   "watashinoiPhone"       -> "私のiPhone"
+    //   "v1.0.1desu"            -> "v1.0.1です"
+    bool TryMixedSentenceConvert(
+        const std::wstring& rawAscii,
+        bool useMsImeFallback,
+        std::wstring& outCanonical,
+        std::wstring& outExactCase) {
+
+        size_t n = rawAscii.size();
+        if (n < 3 || n > 80) return false;
+
+        // Fast O(N) short-circuit for pure Japanese romaji (no uppercase, no digits, cleanly converts to Hiragana
+        // and contains no short lowercase tech triggers -> skip O(N^2) mixed DP completely!)
+        bool anyUpperOrDigit = false;
+        for (wchar_t c : rawAscii) {
+            if ((c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9')) { anyUpperOrDigit = true; break; }
+        }
+        bool wholeCleanJp = false;
+        if (!anyUpperOrDigit) {
+            std::wstring tmpK;
+            if (_romajiHelper.ConvertsCleanlyToKana(rawAscii, tmpK)) {
+                wholeCleanJp = true;
+                // Only proceed if a known short vowel-rich tech word appears as substring (e.g. api, java, code, addy, gemini)
+                static const wchar_t* kFastTechHints[] = {
+                    L"api", L"java", L"ruby", L"node", L"code", L"line", L"mail", L"wiki", L"zoom", L"meta", L"gemini", L"cuda", L"addy", L"ios", L"mac"
+                };
+                bool hasHint = false;
+                for (const wchar_t* h : kFastTechHints) {
+                    if (rawAscii.find(h) != std::wstring::npos) { hasHint = true; break; }
+                }
+                if (!hasHint) return false;
+            }
+        }
+
+        // If entire string is a single English word, let standalone English handle it
+        if (IsEnglishWord(rawAscii)) return false;
+
+        static const std::unordered_set<std::wstring> kShortTechEn = {
+            L"api", L"url", L"ime", L"sql", L"css", L"html", L"json", L"xml", L"yaml",
+            L"git", L"ssh", L"npm", L"pip", L"cpu", L"gpu", L"ram", L"ssd", L"usb",
+            L"llm", L"mcp", L"sdk", L"ide", L"cli", L"gui", L"aws", L"gcp",
+            L"ios", L"mac", L"app", L"web", L"dev", L"bug", L"fix", L"log", L"pdf", L"png", L"jpg",
+            L"java", L"ruby", L"node", L"code", L"line", L"mail", L"wiki", L"zoom", L"meta", L"gemini", L"cuda", L"addy"
+        };
+
+        auto isStrongEnSpan = [&](size_t i, size_t j, int& outCost) -> bool {
+            size_t len = j - i;
+            if (len < 2 || len > 28) return false;
+            std::wstring sub = rawAscii.substr(i, len);
+            std::wstring lower = ToLower(sub);
+
+            bool hasUpper = false, allUpper = true, hasDigit = false, allAlpha = true;
+            for (wchar_t c : sub) {
+                if (c >= L'A' && c <= L'Z') hasUpper = true;
+                else allUpper = false;
+                if (c >= L'0' && c <= L'9') { hasDigit = true; allAlpha = false; }
+                else if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z'))) {
+                    allAlpha = false;
+                    if (c != L'.' && c != L'-' && c != L'_' && c != L'#') return false;
+                }
+            }
+
+            // pre.13 sim: when the whole input is clean lowercase Japanese romaji, only a curated tech word
+            // at the very start followed by a particle may pop out as English ("javanokoudo" -> "javaの…").
+            // Mid-sentence collisions ("masunode", "hajimeta", "omachi", "tenpushimasu") stay Japanese.
+            if (wholeCleanJp) {
+                if (i != 0 || !kShortTechEn.count(lower) || j + 2 > n) return false;
+                std::wstring nxt2 = rawAscii.substr(j, 2);
+                if (!(nxt2 == L"no" || nxt2 == L"wo" || nxt2 == L"ni" || nxt2 == L"de" ||
+                      nxt2 == L"ha" || nxt2 == L"ga" || nxt2 == L"mo")) return false;
+                outCost = 175 - (int)len * 34;
+                return true;
+            }
+
+            // A. Known CamelCase brand starting with lowercase (iPhone, iPad, macOS, iOS)
+            if (lower == L"iphone" || lower == L"ipad" || lower == L"macos" || lower == L"ios") {
+                if (hasUpper) { outCost = 100 - (int)len * 35; return true; }
+            }
+
+            // B. All-caps acronym (API, URL, IME, AI, PC, GPU, LLM) - must not split adjacent uppercase
+            if (allUpper && len >= 2) {
+                if (i > 0 && rawAscii[i - 1] >= L'A' && rawAscii[i - 1] <= L'Z') return false;
+                if (j < n && rawAscii[j] >= L'A' && rawAscii[j] <= L'Z') return false;
+                outCost = 110 - (int)len * 35;
+                return true;
+            }
+
+            // C. Alphanumeric / version token (v1.0.1, Windows11, GPT4, mp4)
+            if (hasDigit && len >= 2 &&
+                ((sub.back() >= L'0' && sub.back() <= L'9') || (sub.back() >= L'A' && sub.back() <= L'Z'))) {
+                // Don't split adjacent digits
+                if (j < n && ((rawAscii[j] >= L'0' && rawAscii[j] <= L'9') || rawAscii[j] == L'.')) return false;
+                if (i > 0 && ((rawAscii[i - 1] >= L'0' && rawAscii[i - 1] <= L'9') || rawAscii[i - 1] == L'.')) return false;
+                // Prefix before digit must be uppercase (Windows11, GPT4) or version 'v'+digit (v1.0.2)
+                if ((sub[0] >= L'A' && sub[0] <= L'Z') ||
+                    (sub[0] == L'v' && len >= 2 && sub[1] >= L'0' && sub[1] <= L'9')) {
+                    outCost = 105 - (int)len * 32;
+                    return true;
+                }
+            }
+
+            // D. ATOK-style Uppercase-start English word (Windows, GitHub, Python, Push, Addy)
+            if (allAlpha && sub[0] >= L'A' && sub[0] <= L'Z' && len >= 2) {
+                if (i > 0 && rawAscii[i - 1] >= L'A' && rawAscii[i - 1] <= L'Z') return false;
+                if (IsEnglishWord(lower) || kShortTechEn.count(lower) || GetCanonicalEnglishCase(lower) != lower) {
+                    outCost = 120 - (int)len * 38;
+                    return true;
+                }
+            }
+
+            // E. Meltype-style lowercase English word (google, python, github, docker, push, pull, search, script...)
+            // Key anti-false-positive invariant: MUST NOT convert cleanly to Japanese romaji!
+            if (allAlpha && !hasUpper && len >= 4 && IsEnglishWord(lower)) {
+                std::wstring tmpKana;
+                if (!_romajiHelper.ConvertsCleanlyToKana(lower, tmpKana)) {
+                    outCost = 160 - (int)len * 36;
+                    // Strong Japanese particle & verb-ending boundary bonus (prevents "google"+"de" -> "googled"+"e",
+                    // and optimizes "push"+"suru" -> "pushする", "build"+"shita" -> "buildした", "commit"+"suru" -> "commitする"!)
+                    if (j + 2 <= n) {
+                        std::wstring nxt2 = ToLower(rawAscii.substr(j, 2));
+                        if (nxt2 == L"de" || nxt2 == L"wo" || nxt2 == L"ni" || nxt2 == L"no" ||
+                            nxt2 == L"ha" || nxt2 == L"ga" || nxt2 == L"to" || nxt2 == L"mo" ||
+                            nxt2 == L"su" || nxt2 == L"sh" || nxt2 == L"si") {
+                            outCost -= 95;
+                        }
+                    }
+                    if (GetCanonicalEnglishCase(lower) != lower) {
+                        outCost -= 40; // Prefer canonical brand/tech word over accidental inflected collision
+                    }
+                    return true;
+                }
+            }
+
+            // F. Curated short/brand tech words in lowercase (e.g. api, git, sql, gemini, addy, java, code)
+            // Require clean boundary (start/end or adjacent to particle/uppercase) to prevent Japanese collisions
+            if (allAlpha && !hasUpper && kShortTechEn.count(lower)) {
+                bool goodBoundary = (i == 0 || j == n);
+                if (!goodBoundary && j + 2 <= n) {
+                    std::wstring nxt2 = ToLower(rawAscii.substr(j, 2));
+                    if (nxt2 == L"no" || nxt2 == L"wo" || nxt2 == L"ni" || nxt2 == L"de" ||
+                        nxt2 == L"ha" || nxt2 == L"ga" || nxt2 == L"to" || nxt2 == L"mo" ||
+                        nxt2 == L"ka" || nxt2 == L"ma" || nxt2 == L"su") {
+                        goodBoundary = true;
+                    }
+                }
+                if (goodBoundary) {
+                    outCost = 175 - (int)len * 34;
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        // Joint DP over [0..n] with state 0=start, 1=prev was JP, 2=prev was EN
+        const int INF = 1000000000;
+        struct SpanCell {
+            int cost = 1000000000;
+            size_t prevPos = 0;
+            int prevType = 0;
+            bool isEn = false;
+            bool hasEn = false;
+            bool hasJp = false;
+        };
+        std::vector<std::array<SpanCell, 3>> dp(n + 1);
+        dp[0][0].cost = 0;
+
+        for (size_t i = 0; i < n; ++i) {
+            bool reachable = (dp[i][0].cost < INF || dp[i][1].cost < INF || dp[i][2].cost < INF);
+            if (!reachable) continue;
+
+            // Try EN spans [i..j)
+            size_t maxEn = std::min(n, i + 28);
+            for (size_t j = i + 2; j <= maxEn; ++j) {
+                int enCost = 0;
+                if (!isStrongEnSpan(i, j, enCost)) continue;
+                for (int pt = 0; pt < 3; ++pt) {
+                    if (dp[i][pt].cost >= INF) continue;
+                    int trans = (pt == 2) ? ((rawAscii[i] >= L'A' && rawAscii[i] <= L'Z') ? 40 : 260) : 0; // Allow CamelCase multi-word EN (GoogleChrome, GitHubActions)
+                    int tot = dp[i][pt].cost + trans + enCost;
+                    if (tot < dp[j][2].cost) {
+                        dp[j][2] = { tot, i, pt, true, true, dp[i][pt].hasJp };
+                    }
+                }
+            }
+
+            // Try JP romaji spans [i..j) (only lowercase ASCII + '-')
+            if ((rawAscii[i] >= L'a' && rawAscii[i] <= L'z') || rawAscii[i] == L'-') {
+                size_t maxJp = std::min(n, i + 36);
+                for (size_t j = i + 1; j <= maxJp; ++j) {
+                    wchar_t c = rawAscii[j - 1];
+                    if (!((c >= L'a' && c <= L'z') || c == L'-')) break;
+                    std::wstring sub = rawAscii.substr(i, j - i);
+                    std::wstring kana;
+                    if (!_romajiHelper.ConvertsCleanlyToKana(sub, kana) || kana.empty()) continue;
+                    // Cost for JP span: low enough to win over junk, higher than true EN word so EN pops out cleanly
+                    int jpCost = 180 + (int)kana.size() * 18;
+                    for (int pt = 0; pt < 3; ++pt) {
+                        if (dp[i][pt].cost >= INF) continue;
+                        if (pt == 1) continue; // Don't split consecutive JP spans; cover as one JP span!
+                        int tot = dp[i][pt].cost + jpCost;
+                        if (tot < dp[j][1].cost) {
+                            dp[j][1] = { tot, i, pt, false, dp[i][pt].hasEn, true };
+                        }
+                    }
+                }
+            }
+        }
+
+        // Choose best ending state that has BOTH at least 1 EN span and at least 1 JP span
+        int bestType = -1;
+        int bestCost = INF;
+        for (int t = 1; t <= 2; ++t) {
+            if (dp[n][t].cost < bestCost && dp[n][t].hasEn && dp[n][t].hasJp) {
+                bestCost = dp[n][t].cost;
+                bestType = t;
+            }
+        }
+        if (bestType < 0) return false;
+
+        struct Seg { size_t s, e; bool isEn; };
+        std::vector<Seg> segs;
+        size_t pos = n;
+        int t = bestType;
+        while (pos > 0) {
+            const auto& cell = dp[pos][t];
+            segs.push_back({ cell.prevPos, pos, cell.isEn });
+            pos = cell.prevPos;
+            t = cell.prevType;
+        }
+        std::reverse(segs.begin(), segs.end());
+
+        outCanonical.clear();
+        outExactCase.clear();
+        for (const auto& sg : segs) {
+            std::wstring sub = rawAscii.substr(sg.s, sg.e - sg.s);
+            if (sg.isEn) {
+                outCanonical += GetCanonicalEnglishCase(sub);
+                outExactCase += sub;
+            } else {
+                std::wstring kana;
+                _romajiHelper.ConvertsCleanlyToKana(sub, kana);
+                std::wstring jpConv = ConvertJpSpanSmart(kana, useMsImeFallback, sg.s > 0);
+                outCanonical += jpConv;
+                outExactCase += jpConv;
+            }
+        }
+        return !outCanonical.empty();
+    }
+
+    bool TryMixedSegmentConvert(const std::wstring& rawAscii, bool useMsImeFallback, std::wstring& outMixed) {
+        std::wstring exact;
+        return TryMixedSentenceConvert(rawAscii, useMsImeFallback, outMixed, exact);
+    }
+
+    // Split a sentence reading into individual word/clause readings for Space-key clause conversion!
+    // Addy's own whole-sentence path grouped into natural bunsetsu (content word + trailing particles / auxiliaries).
+    static void GroupViterbiClauses(const std::vector<ViterbiNode>& vpath, std::vector<std::wstring>& clauses,
+                                    std::vector<std::wstring>& surfs) {
+        clauses.clear();
+        surfs.clear();
+        std::wstring cur, curSurf;
+        int prevKind = 0;
+        for (const auto& nd : vpath) {
+            bool attachToPrev = !cur.empty() && (
+                nd.kind == 3 || nd.kind == 4 ||
+                (nd.kind == 5 && prevKind == 5)
+            );
+            if (attachToPrev) {
+                cur += nd.reading;
+                curSurf += nd.surface;
+            } else {
+                if (!cur.empty()) {
+                    clauses.push_back(cur);
+                    surfs.push_back(curSurf);
+                }
+                cur = nd.reading;
+                curSurf = nd.surface;
+            }
+            prevKind = nd.kind;
+        }
+        if (!cur.empty()) { clauses.push_back(cur); surfs.push_back(curSurf); }
+    }
+
+    // v1.2.1 hybrid: the statistical model re-reads Addy's own rendering (`clauses` / `surfs`, from
+    // GroupViterbiClauses) and replaces the regions it finds clearly worse than its own (運動か伊野尾弁当 ->
+    // 運動会のお弁当), keeping Addy's tuned spellings elsewhere. This is the result of the MS-IME-off path, and the
+    // "A" of the three-way arbitration when MS-IME is on.
+    // Returns 1 = done, 0 = not applicable (Addy's own rendering stays as it is), -1 = Addy's clauses do not cover
+    // the reading (the model alone decides).
+    int AddyHybrid(const std::wstring& reading, const std::vector<ViterbiNode>& vpath, const StatResult& stat,
+                   const StatLattice& statLat, bool oldHasUser, std::vector<std::wstring>& clauses,
+                   std::vector<std::wstring>& surfs, std::vector<char>* lockedOut = nullptr,
+                   std::vector<char>* replacedOut = nullptr) {
+        if (vpath.empty()) return 0;
+        // The whole reading is ONE word of Addy's own lattice: a single-word conversion, no sentence context.
+        // (Locking Addy's buzzword / net dictionary words inside sentences was tried and cost 16 sentences of
+        // 30,400: those dictionaries also match parts of ordinary phrases.)
+        const bool wholeWord = vpath.size() == 1;
+        const bool wholeWordKeepUnknown = wholeWord && statTuning.singleWordPolicy >= 1;
+        // ... and that word is an entry of Addy's buzzword / net dictionaries (あるはら -> アルハラ): it is that word.
+        const bool wholeCurated = wholeWord && statTuning.singleWordPolicy >= 1 && (vpath[0].ctx & 24) != 0;
+        if (oldHasUser || wholeCurated || (wholeWord && statTuning.singleWordPolicy >= 2)) return 0;
+        size_t total = 0;
+        for (const auto& c : clauses) total += c.size();
+        if (total != reading.size() || clauses.size() != surfs.size()) return -1;
+        std::vector<char> locked(reading.size() + 1, 0), curated(reading.size() + 1, 0);
+        // The lock protects the word itself. Where the model writes the same word (帰ったラオ|皿を洗う vs
+        // 帰ったら|お皿を洗う) there is nothing to protect, and the rest of the region is the model's to judge.
+        auto statKeeps = [&](const ViterbiNode& nd) {
+            std::wstring cover;
+            for (const auto& w : stat.words) {
+                if (w.end <= nd.start) continue;
+                if (w.start >= nd.end) break;
+                cover += w.surface;
+            }
+            return !nd.surface.empty() && cover.find(nd.surface) != std::wstring::npos;
+        };
+        for (const auto& nd : vpath) {
+            if (!nd.ctx) continue;
+            if ((statTuning.lockContextWords & nd.ctx & ~4) && !statKeeps(nd)) {
+                for (size_t pos = nd.start; pos < nd.end && pos < locked.size(); ++pos) locked[pos] = 1;
+            }
+            if (nd.ctx & 4) {
+                for (size_t pos = nd.start; pos < nd.end && pos < curated.size(); ++pos) curated[pos] = 1;
+            }
+        }
+        ArbitrateMsWithStat(reading, clauses, surfs, stat, statLat, statTuning.overrideMarginAddy, statTuning.addyFilters,
+                            statTuning.overrideUnreachableAddy && !wholeWordKeepUnknown, &locked,
+                            statTuning.keepCuratedNotation ? &curated : nullptr, replacedOut);
+        if (lockedOut) lockedOut->swap(locked);
+        return 1;
+    }
+
+    bool TriArbitrationOn() const {
+        return triLogOn || statTuning.triMarginAgree < (1 << 29) || statTuning.triMarginOwn < (1 << 29) ||
+               statTuning.triMarginStat < (1 << 29) ||
+               statTuning.triUnreachable != 0 || statTuning.triTrustContext != 0 || statTuning.triResegment != 0;
+    }
+
+    // MS-IME 併用, three-way arbitration (see StatTuning::triMarginAgree). `ms*` = MS-IME's clauses, `ad*` = Addy's
+    // own result (AddyHybrid), `own*` = Addy's own lattice before the model corrected it, `adReplaced` = positions
+    // where the model replaced Addy's own rendering, `adLocked` = Addy's context-table words.
+    void ArbitrateMsWithAddy(const std::wstring& reading, std::vector<std::wstring>& msClauses,
+                             std::vector<std::wstring>& msSurf, const std::vector<std::wstring>& adClauses,
+                             const std::vector<std::wstring>& adSurf, const std::vector<std::wstring>& ownClauses,
+                             const std::vector<std::wstring>& ownSurf, const std::vector<char>& adReplaced,
+                             const std::vector<char>& adLocked, const StatResult& stat, const StatLattice& lat) {
+        if (triLogOn) triLog.clear();
+        const size_t n = reading.size();
+        if (msClauses.size() != msSurf.size() || adClauses.size() != adSurf.size() || stat.words.empty()) return;
+        std::vector<char> msCut(n + 1, 0), adCut(n + 1, 0), ownCut(n + 1, 0), wordCut(n + 1, 0);
+        size_t p = 0;
+        for (const auto& c : msClauses) { p += c.size(); if (p > n) return; msCut[p] = 1; }
+        if (p != n) return;
+        p = 0;
+        for (const auto& c : adClauses) { p += c.size(); if (p > n) return; adCut[p] = 1; }
+        if (p != n) return;
+        p = 0;
+        ownCut[0] = 1;
+        for (const auto& c : ownClauses) { p += c.size(); if (p > n) break; ownCut[p] = 1; }
+        const bool ownOk = p == n && ownClauses.size() == ownSurf.size();
+        for (const auto& w : stat.words) { if (w.end > n) return; wordCut[w.start] = 1; wordCut[w.end] = 1; }
+        const int best = lat.BestCost();
+        auto isK = [](wchar_t c) { return (c >= 0x4E00 && c <= 0x9FFF) || c == L'々'; };
+        auto isH = [](wchar_t c) { return c >= 0x3041 && c <= 0x3096; };
+        auto isD = [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= 0xFF10 && c <= 0xFF19); };
+
+        std::vector<std::wstring> outClauses, outSurf;
+        size_t ci = 0, ai = 0, a = 0;
+        bool changed = false;
+        while (a < n) {
+            size_t b = a + 1;
+            while (b < n && !(msCut[b] && adCut[b])) ++b;
+            const size_t ciStart = ci, aiStart = ai;
+            std::wstring M, A, S, O;
+            bool mKnown = true, aKnown = true;
+            for (size_t pos = a; ci < msClauses.size() && pos < b; ++ci) {
+                if (msSurf[ci].empty()) mKnown = false; else M += msSurf[ci];
+                pos += msClauses[ci].size();
+            }
+            for (size_t pos = a; ai < adClauses.size() && pos < b; ++ai) {
+                if (adSurf[ai].empty()) aKnown = false; else A += adSurf[ai];
+                pos += adClauses[ai].size();
+            }
+            bool useAddy = false, addyCtx = false;
+            char why = '-';
+            int mM = 0, mA = 0;
+            for (size_t pos = a; pos < b && pos < adLocked.size(); ++pos) if (adLocked[pos]) { addyCtx = true; break; }
+            if (mKnown && aKnown && M == A && statTuning.triResegment && ai - aiStart > ci - ciStart) {
+                useAddy = true;
+                why = 'r';
+            }
+            // v1.2.7: ... and the other way round: M and A write the same text, but MS-IME cuts it into more clauses
+            // (きに|なる vs きになる, しゅうがく|りょこうの|はん vs しゅうがくりょこうの|はん). The per-clause rules and the
+            // collocation table were tuned on Addy's own clauses (the MS-IME-off path); on MS-IME's shorter clauses a
+            // one-word clause loses its context (気に|鳴る, 旅行の|半). Take A's clauses (same text, same hints).
+            if (mKnown && aKnown && M == A && (Tune(L"msc127", 1) & 1) && ci - ciStart > ai - aiStart) {
+                // (not when one of A's clauses is malformed: 、や|っておくと - a clause that starts with a small kana or
+                // glues a punctuation mark to a word)
+                bool wellFormed = true;
+                for (size_t k = aiStart; k < ai && wellFormed; ++k) {
+                    const std::wstring& c = adClauses[k];
+                    if (c.empty() || std::wstring_view(L"っゃゅょぁぃぅぇぉゎーん").find(c[0]) != std::wstring_view::npos) wellFormed = false;
+                    if (c.size() >= 2) for (wchar_t ch : c) if (std::wstring_view(L"、。，．！？!?・「」").find(ch) != std::wstring_view::npos) { wellFormed = false; break; }
+                }
+                if (wellFormed) {
+                    useAddy = true;
+                    why = 'R';
+                }
+            }
+            if (!mKnown && aKnown && (Tune(L"msc127", 1) & 2)) {
+                useAddy = true;
+                why = 'U';
+            }
+            if (mKnown && aKnown && M != A) {
+                const bool aligned = wordCut[a] && wordCut[b];
+                if (aligned) {
+                    for (const auto& w : stat.words) if (w.start >= a && w.end <= b) S += w.surface;
+                }
+                // Addy's own lattice in this region, before the model corrected it ("" = other boundaries).
+                bool replaced = false;
+                for (size_t pos = a; pos < b && pos < adReplaced.size(); ++pos) if (adReplaced[pos]) { replaced = true; break; }
+                if (!replaced) O = A;
+                else if (ownOk && ownCut[a] && ownCut[b]) {
+                    size_t pos = 0;
+                    for (size_t k = 0; k < ownClauses.size(); ++k) {
+                        if (pos >= a && pos < b) O += ownSurf[k];
+                        pos += ownClauses[k].size();
+                    }
+                }
+                const int cM = lat.ConstrainedCost(a, b, M);
+                const int cA = lat.ConstrainedCost(a, b, A);
+                mM = cM >= StatLattice::kInf ? -1 : cM - best;
+                mA = cA >= StatLattice::kInf ? -1 : cA - best;
+                const bool agree = aligned && A == S;
+                // Who stands where:
+                //   'n' Addy's own lattice and the model agree, MS-IME alone differs
+                //   's' the model corrected Addy's own lattice, which differed from MS-IME too (all three differ)
+                //   'm' the model corrected Addy's own lattice, which agreed with MS-IME (the model alone differs)
+                //   'o' Addy's own rendering, which is not the model's best
+                if (agree && !replaced) why = 'n';
+                else if (replaced) why = (!O.empty() && O == M) ? 'm' : 's';
+                else why = 'o';
+                if (why == 'n' || why == 's') {
+                    if (mM < 0) useAddy = (statTuning.triUnreachable & (why == 'n' ? 1 : 4)) != 0;
+                    else useAddy = mM >= (why == 'n' ? statTuning.triMarginAgree : statTuning.triMarginStat);
+                } else if (why == 'o' && mA >= 0) {
+                    if (mM < 0) useAddy = (statTuning.triUnreachable & 2) != 0;
+                    else useAddy = statTuning.triMarginOwn < (1 << 29) && mM - mA >= statTuning.triMarginOwn;
+                }
+                if (!useAddy && statTuning.triTrustContext && why != 'm' && addyCtx && mA >= 0) useAddy = true;
+                // The contextual-homophone table agrees with MS-IME about a clause in this region (音楽を|聴く).
+                if (useAddy && statTuning.lockContextClauses) {
+                    std::wstring ctxSurf;
+                    for (size_t k = ciStart; k < ci && useAddy; ++k) {
+                        if (k == 0 || msSurf[k].empty() || msSurf[k - 1].empty()) continue;
+                        ctxSurf.clear();
+                        if (LookupContextualHomophone(msSurf[k - 1], msClauses[k], ctxSurf) && ctxSurf == msSurf[k]) useAddy = false;
+                    }
+                }
+                if (useAddy && statTuning.triKeepParticle) {
+                    size_t pos = a;
+                    for (size_t k = ciStart; k + 1 < ci && useAddy; ++k) {
+                        pos += msClauses[k].size();
+                        if (pos < a + 2 || pos >= b || msSurf[k].empty()) continue;
+                        const wchar_t last = reading[pos - 1];
+                        const bool topic = last == L'は' && msSurf[k].back() == L'は';
+                        const bool tara = last == L'ら' && msSurf[k].back() == L'ら' && (reading[pos - 2] == L'た' || reading[pos - 2] == L'だ');
+                        if ((topic || tara) && !adCut[pos] && adCut[pos - 1]) useAddy = false;
+                    }
+                }
+                size_t kM = 0, kA = 0;
+                bool dM = false, dA = false, hA = false;
+                for (wchar_t c : M) { if (isK(c)) ++kM; if (isD(c)) dM = true; }
+                for (wchar_t c : A) { if (isK(c)) ++kA; if (isD(c)) dA = true; if (isH(c)) hA = true; }
+                if (useAddy && statTuning.keepBaseDigits && dM && !dA) useAddy = false;
+                // MS-IME wrote Latin letters (SNS, PDF) where A spells the reading out (エスエヌエス): the model has no
+                // Latin tokens, so such a rendering always counts as unreachable. Keep it.
+                if (useAddy) {
+                    auto isL = [](wchar_t c) {
+                        return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') || (c >= 0xFF21 && c <= 0xFF3A) || (c >= 0xFF41 && c <= 0xFF5A);
+                    };
+                    bool lM = false, lA = false;
+                    for (wchar_t c : M) if (isL(c)) { lM = true; break; }
+                    for (wchar_t c : A) if (isL(c)) { lA = true; break; }
+                    if (lM && !lA) useAddy = false;
+                }
+                if (useAddy && mM >= 0 && mM < statTuning.triFilterBypass) {
+                    // v1.2.6: when Addy's own lattice and the model agree ('n') and A brings a Kanji that M does not
+                    // have, A is another word, not M with its Kanji written in Kana (都議に -> 研ぎに, 最多 -> 咲いた,
+                    // 浅野 -> 朝の): the fewer-Kanji filter does not apply. DEV, MS-IME on: 12 fixed, 2 broken.
+                    bool newKanji = false;
+                    if (why == 'n' && Tune(L"tri126", 1) != 0)
+                        for (wchar_t c : A) if (isK(c) && M.find(c) == std::wstring::npos) { newKanji = true; break; }
+                    if ((statTuning.triFilters & 1) && kA < kM && !newKanji) useAddy = false;
+                    if ((statTuning.triFilters & 2) && !hA && kA > 0 && !M.empty() && isH(M.back()) && kM > 0) useAddy = false;
+                    if ((statTuning.triFilters & 4) && dA && !dM) useAddy = false;
+                }
+            }
+            if (triLogOn && mKnown && aKnown && (M != A || why == 'r')) {
+                TriRecord r;
+                r.reading = reading.substr(a, b - a); r.ms = M; r.addy = A; r.stat = S;
+                r.marginMs = mM; r.marginAddy = mA; r.usedAddy = useAddy; r.why = why; r.addyCtx = addyCtx;
+                triLog.push_back(std::move(r));
+            }
+            if (useAddy) {
+                changed = true;
+                for (size_t k = aiStart; k < ai; ++k) { outClauses.push_back(adClauses[k]); outSurf.push_back(adSurf[k]); }
+            } else {
+                for (size_t k = ciStart; k < ci; ++k) { outClauses.push_back(msClauses[k]); outSurf.push_back(msSurf[k]); }
+            }
+            a = b;
+        }
+        if (changed) { msClauses.swap(outClauses); msSurf.swap(outSurf); }
+    }
+
+    // v1.2.4: SegmentIntoClausesCore() + the Kana numerals of NumberPhrase.h.
+    std::vector<std::wstring> SegmentIntoClauses(const std::wstring& reading, bool useMsImeFallback) {
+        _numClauses.clear();
+        AddyNum::gNum127 = Tune(L"num127", 1) != 0;
+        std::vector<std::wstring> clauses = SegmentIntoClausesCore(reading, useMsImeFallback);
+        if (_mappedStat.IsOpen() && Tune(L"numPhrase", 1) != 0) ApplyNumberPhrases(reading, clauses, useMsImeFallback);
+        if (_mappedStat.IsOpen() && Tune(L"recut124", 1) != 0) ApplySentenceRecuts(reading, clauses);
+        return clauses;
+    }
+
+    // v1.2.4: a numeral typed in Kana + its counter (にじかん, じゅうくにち, ごかい) is a clause of its own, written with
+    // Kanji numerals. The word-frequency model reads に as the particle (車でに時間), a counter as its homophone
+    // (二階 -> 二回, 十人 -> 住人, 五回 -> 誤解) or mixes 1時間 into a sentence written with 一日. NumberPhrase.h finds
+    // the phrases from the reading alone (context rules, precision first); here the clauses around a phrase the
+    // whole-sentence conversion did not write that way are cut again.
+    // v1.2.4: two sentence openings the lattice cuts wrongly whatever follows them.
+    //   しはらい|ねんどから … (news: 市は|来年度から …, when the sentence tells what the city decided)
+    //   が|ちゃで …           (ガチャで …)
+    void ApplySentenceRecuts(const std::wstring& reading, std::vector<std::wstring>& clauses) {
+        if (clauses.size() < 2) return;
+        auto hintOf = [&](const std::wstring& r) {
+            for (const auto& h : _clauseHints) if (h.first == r) return h.second;
+            return std::wstring();
+        };
+        auto starts = [](const std::wstring& s, std::wstring_view p) { return s.size() >= p.size() && s.compare(0, p.size(), p) == 0; };
+        std::wstring r0, s0, r1, s1;
+        if (clauses[0] == L"しはらい" && (starts(clauses[1], L"ねんど") || starts(clauses[1], L"げつから") ||
+                                          starts(clauses[1], L"ねんから") || starts(clauses[1], L"しゅんから"))) {
+            static constexpr std::wstring_view kCity[] = {
+                L"ほうしん", L"けんとう", L"けいかく", L"はっぴょう", L"よさん", L"じょうれい", L"ほじょ", L"むしょう", L"むりょう",
+                L"せいび", L"どうにゅう", L"じっし", L"みなおし", L"ぼしゅう", L"せっち", L"じょせい", L"しみん", L"じゅうみん"};
+            bool city = false;
+            for (auto w : kCity) if (reading.find(w) != std::wstring::npos) { city = true; break; }
+            if (!city) return;
+            const std::wstring h1 = hintOf(clauses[1]);
+            r0 = L"しは"; s0 = L"市は";
+            r1 = L"らい" + clauses[1];
+            if (!h1.empty()) s1 = L"来" + h1;
+        } else if (clauses[0] == L"が" && starts(clauses[1], L"ちゃ")) {
+            const std::wstring rest = clauses[1].substr(2);
+            static constexpr std::wstring_view kRest[] = {L"", L"で", L"を", L"が", L"は", L"の", L"に", L"も"};
+            bool ok = false;
+            for (auto w : kRest) if (rest == w) { ok = true; break; }
+            if (!ok) return;
+            r0 = L"が" + clauses[1]; s0 = L"ガチャ" + rest;
+        } else {
+            return;
+        }
+        decltype(_clauseHints) hints;
+        std::vector<std::wstring> out;
+        out.push_back(r0);
+        hints.emplace_back(r0, s0);
+        if (!r1.empty()) {
+            out.push_back(r1);
+            if (!s1.empty()) hints.emplace_back(r1, s1);
+        }
+        bool skip0 = false, skip1 = false;
+        for (const auto& h : _clauseHints) {
+            if (!skip0 && h.first == clauses[0]) { skip0 = true; continue; }
+            if (!skip1 && h.first == clauses[1]) { skip1 = true; continue; }
+            hints.push_back(h);
+        }
+        for (size_t i = 2; i < clauses.size(); ++i) out.push_back(clauses[i]);
+        clauses = out;
+        _clauseList = clauses;
+        _clauseHints = std::move(hints);
+        _clauseHintsTick = GetTickCount64();
+    }
+
+    void ApplyNumberPhrases(const std::wstring& reading, std::vector<std::wstring>& clauses, bool useMsImeFallback) {
+        if (reading.size() < 2 || clauses.empty()) return;
+        std::vector<size_t> start(clauses.size() + 1, 0);
+        for (size_t i = 0; i < clauses.size(); ++i) {
+            if (reading.compare(start[i], clauses[i].size(), clauses[i]) != 0) return; // the clauses must tile the reading
+            start[i + 1] = start[i] + clauses[i].size();
+        }
+        if (start.back() != reading.size()) return;
+        const std::vector<AddyNum::Phrase> phrases = AddyNum::FindNumberPhrases(reading);
+        if (phrases.empty()) return;
+        for (const auto& ph : phrases) if (ph.begin >= ph.end || ph.end > reading.size() || ph.kanji.empty()) return;
+        for (size_t q = 1; q < phrases.size(); ++q) if (phrases[q].begin < phrases[q - 1].end) return;
+
+        struct Piece { std::wstring reading, surface; bool number; };
+        std::vector<std::wstring> surf(clauses.size());
+        for (size_t i = 0; i < clauses.size(); ++i) {
+            for (const auto& h : _clauseHints) if (h.first == clauses[i]) { surf[i] = h.second; break; }
+        }
+        // How the whole-sentence conversion wrote each phrase: 'K' = Kanji numerals, 'A' = Arabic digits, 'X' = neither.
+        auto regionOf = [&](const AddyNum::Phrase& ph, size_t& ci, size_t& cj) {
+            ci = 0;
+            while (start[ci + 1] <= ph.begin) ++ci;
+            cj = ci;
+            while (start[cj + 1] < ph.end) ++cj;
+        };
+        std::vector<wchar_t> state(phrases.size(), L'X');
+        bool anyKanji = false, anyOther = false;
+        for (size_t q = 0; q < phrases.size(); ++q) {
+            size_t ci, cj;
+            regionOf(phrases[q], ci, cj);
+            std::wstring rs;
+            for (size_t k = ci; k <= cj; ++k) rs += surf[k];
+            const size_t kanjiAt = rs.find(phrases[q].kanji);
+            if (kanjiAt != std::wstring::npos) {
+                state[q] = L'K';
+                // 昼休み|二十五|分だけ where the phrase is じゅうごふん (the に before it is the particle): the conversion
+                // read a longer number, so the clause is cut again.
+                static constexpr std::wstring_view kNumerals = L"一二三四五六七八九十百千万億〇0123456789０１２３４５６７８９";
+                if (kanjiAt > 0 && kNumerals.find(rs[kanjiAt - 1]) != std::wstring_view::npos && phrases[q].begin > 0 &&
+                    reading[phrases[q].begin - 1] == L'に')
+                    state[q] = L'X';
+            }
+            else if (!phrases[q].arabic.empty() && rs.find(phrases[q].arabic) != std::wstring::npos && ci == cj) state[q] = L'A';
+            // 'D' = digits in a form this module does not write (103万円の壁, a registered word): left as it is.
+            if (state[q] == L'X' && rs.find_first_of(L"0123456789０１２３４５６７８９") != std::wstring::npos) state[q] = L'D';
+            // (… and a clause the sentence conversion gave no rendering for: a registered word such as 103万円の壁
+            //  comes from the dictionary lookup of the clause itself.)
+            for (size_t k = ci; k <= cj; ++k) if (surf[k].empty() && state[q] == L'X') state[q] = L'D';
+            if (state[q] == L'A' || state[q] == L'D') anyOther = true; else anyKanji = true;
+        }
+        // A sentence the conversion wrote with digits throughout keeps them (2時間 … 3回); a mixed one is unified.
+        // (numKeepDigits=0 unifies such a sentence to Kanji numerals too; the tuning corpora score the same either way.)
+        if (!anyKanji && Tune(L"numKeepDigits", 1) != 0) return;
+        (void)anyOther;
+
+        // A remainder of a cut clause is segmented on its own (the hints of the sentence are kept aside meanwhile).
+        auto segmentPart = [&](const std::wstring& text, std::vector<Piece>& out) {
+            if (text.empty()) return;
+            auto keepList = std::move(_clauseList);
+            auto keepHints = std::move(_clauseHints);
+            const std::vector<std::wstring> part = SegmentIntoClausesCore(text, useMsImeFallback);
+            for (const auto& r : part) {
+                Piece p{ r, L"", false };
+                for (const auto& h : _clauseHints) if (h.first == r) { p.surface = h.second; break; }
+                out.push_back(std::move(p));
+            }
+            _clauseList = std::move(keepList);
+            _clauseHints = std::move(keepHints);
+        };
+        // The particles / suffixes that stay in the number's clause, and how they are written.
+        auto tailSurface = [](std::wstring_view tail, std::wstring& out) {
+            static constexpr std::pair<std::wstring_view, std::wstring_view> kTail[] = {
+                {L"いじょう", L"以上"}, {L"いない", L"以内"}, {L"くらい", L"くらい"}, {L"ぐらい", L"ぐらい"}, {L"でした", L"でした"},
+                {L"だった", L"だった"}, {L"はん", L"半"}, {L"すぎ", L"過ぎ"}, {L"まえ", L"前"}, {L"いか", L"以下"}, {L"ぶん", L"分"},
+                {L"ごろ", L"ごろ"}, {L"ほど", L"ほど"}, {L"ずつ", L"ずつ"}, {L"だけ", L"だけ"}, {L"しか", L"しか"}, {L"から", L"から"},
+                {L"まで", L"まで"}, {L"より", L"より"}, {L"です", L"です"}, {L"って", L"って"}, {L"けど", L"けど"}, {L"め", L"目"},
+                {L"だ", L"だ"}, {L"に", L"に"}, {L"は", L"は"}, {L"が", L"が"}, {L"を", L"を"}, {L"で", L"で"}, {L"の", L"の"},
+                {L"も", L"も"}, {L"と", L"と"}, {L"へ", L"へ"}, {L"や", L"や"}, {L"か", L"か"}, {L"ね", L"ね"}, {L"よ", L"よ"}};
+            out.clear();
+            if (tail.size() > 6) return false;
+            while (!tail.empty()) {
+                bool hit = false;
+                for (const auto& t : kTail) {
+                    if (tail.size() >= t.first.size() && tail.substr(0, t.first.size()) == t.first) {
+                        out.append(t.second);
+                        tail.remove_prefix(t.first.size());
+                        hit = true;
+                        break;
+                    }
+                }
+                if (!hit) return false;
+            }
+            return true;
+        };
+
+        std::vector<Piece> out;
+        bool changed = false;
+        size_t ci = 0, pi = 0;
+        while (ci < clauses.size()) {
+            while (pi < phrases.size() && phrases[pi].end <= start[ci]) ++pi;
+            if (pi == phrases.size() || phrases[pi].begin >= start[ci + 1]) {
+                out.push_back(Piece{ clauses[ci], surf[ci], false });
+                ++ci;
+                continue;
+            }
+            // The clauses ci..cj hold the phrases pi..pj.
+            size_t cj = ci, pj = pi;
+            for (;;) {
+                while (start[cj + 1] < phrases[pj].end) ++cj;
+                if (pj + 1 < phrases.size() && phrases[pj + 1].begin < start[cj + 1]) { ++pj; continue; }
+                break;
+            }
+            bool allKanji = true;
+            for (size_t q = pi; q <= pj; ++q) if (state[q] != L'K' && state[q] != L'D') allKanji = false;
+            bool anyDigits = false;
+            for (size_t q = pi; q <= pj; ++q) if (state[q] == L'D') anyDigits = true;
+            if (allKanji) {
+                for (size_t k = ci; k <= cj; ++k) {
+                    out.push_back(Piece{ clauses[k], surf[k], false });
+                    // Only a clause that is little more than the number keeps its rendering as final
+                    // (いちどみていただけますか still goes through the rules: 一度診ていただけますか).
+                    size_t covered = 0;
+                    for (size_t q = pi; q <= pj; ++q) {
+                        const size_t b = phrases[q].begin > start[k] ? phrases[q].begin : start[k];
+                        const size_t e = phrases[q].end < start[k + 1] ? phrases[q].end : start[k + 1];
+                        if (e > b) covered += e - b;
+                    }
+                    if (!surf[k].empty() && !anyDigits && clauses[k].size() <= covered + 4) _numClauses.insert(clauses[k]);
+                }
+            } else if (ci == cj && pi == pj && state[pi] == L'A') {
+                // 1時間 in a sentence that also has Kanji numerals: the same clause, with 一時間.
+                std::wstring s = surf[ci];
+                const size_t at = s.find(phrases[pi].arabic);
+                s.replace(at, phrases[pi].arabic.size(), phrases[pi].kanji);
+                out.push_back(Piece{ clauses[ci], s, true });
+                changed = true;
+            } else {
+                changed = true;
+                size_t pos = start[ci];
+                for (size_t q = pi; q <= pj; ++q) {
+                    const AddyNum::Phrase& ph = phrases[q];
+                    if (ph.begin > pos) {
+                        const std::wstring leftReading = reading.substr(pos, ph.begin - pos);
+                        bool derived = false;
+                        if (q == pi) {
+                            // コップに|はいの -> コップ + にはいの: the first clause's rendering minus the Kana that moved
+                            const std::wstring moved = clauses[ci].substr(ph.begin - start[ci]);
+                            const std::wstring& h1 = surf[ci];
+                            bool movedKana = !moved.empty();
+                            if (!h1.empty() && h1.size() > moved.size() && movedKana &&
+                                h1.compare(h1.size() - moved.size(), moved.size(), moved) == 0) {
+                                out.push_back(Piece{ leftReading, h1.substr(0, h1.size() - moved.size()), false });
+                                derived = true;
+                            }
+                        }
+                        // A lone に before the number is the particle of the clause before it (昼休み + に | 十五分だけ).
+                        if (!derived && leftReading == L"に") {
+                            if (!out.empty() && !out.back().number) {
+                                out.back().reading += leftReading;
+                                if (!out.back().surface.empty()) out.back().surface += leftReading;
+                            } else {
+                                out.push_back(Piece{ leftReading, leftReading, false });
+                            }
+                            derived = true;
+                        }
+                        if (!derived) segmentPart(leftReading, out);
+                    }
+                    const size_t tailEnd = q < pj ? phrases[q + 1].begin : start[cj + 1];
+                    const std::wstring tail = reading.substr(ph.end, tailEnd - ph.end);
+                    std::wstring ts;
+                    if (tailSurface(tail, ts)) {
+                        out.push_back(Piece{ reading.substr(ph.begin, tailEnd - ph.begin), ph.kanji + ts, true });
+                    } else {
+                        out.push_back(Piece{ reading.substr(ph.begin, ph.end - ph.begin), ph.kanji, true });
+                        segmentPart(tail, out);
+                    }
+                    pos = tailEnd;
+                }
+            }
+            ci = cj + 1;
+            pi = pj + 1;
+        }
+        if (!changed) return;
+        clauses.clear();
+        _clauseList.clear();
+        _clauseHints.clear();
+        for (const auto& p : out) {
+            if (p.reading.empty()) continue;
+            clauses.push_back(p.reading);
+            if (!p.surface.empty()) _clauseHints.emplace_back(p.reading, p.surface);
+            if (p.number) _numClauses.insert(p.reading);
+        }
+        _clauseList = clauses;
+        _clauseHintsTick = GetTickCount64();
+    }
+
+    std::vector<std::wstring> SegmentIntoClausesCore(const std::wstring& reading, bool useMsImeFallback) {
+        std::vector<std::wstring> clauses;
+        _clauseHints.clear();
+        _clauseList.clear();
+        _clauseHintsTick = GetTickCount64();
+        if (reading.empty()) return clauses;
+
+        // 0. v1.2.1: statistical whole-sentence conversion (word frequency cost + POS connection cost).
+        //    It replaces the heuristic lattice below whenever addy_stat.bin is installed.
+        StatResult stat;
+        StatLattice statLat;
+        const bool hasStat = StatDecode(reading, stat, statLat) && !stat.segments.empty();
+        bool statHasUser = false;
+        if (hasStat) {
+            for (const auto& sg : stat.segments) if (sg.hasUserWord) { statHasUser = true; break; }
+        }
+
+        // 1. Mozc-style Viterbi DP Lattice first if reading contains any user-registered word!
+        //    (v1.2.1: with the statistical model installed it still runs when it is the base of the MS-IME-off
+        //    hybrid - Addy's tuned spellings, corrected by the model where they are clearly wrong.)
+        std::vector<ViterbiNode> vpath;
+        bool hasVit = (!hasStat || statTuning.addyBase) && ViterbiDecode(reading, vpath);
+        bool vitHasUser = statHasUser;
+        bool oldHasUser = false; // Addy's own path contains a user / learned word: it is kept as it is
+        if (hasVit) {
+            for (const auto& nd : vpath) {
+                if (nd.kind == 1) { vitHasUser = true; oldHasUser = true; break; }
+            }
+        }
+
+        // 2. Try MS-IME IFELanguage plural-clause morphological segmentation (when no user word overrides it)
+        if (!vitHasUser && useMsImeFallback && reading.size() >= 2) {
+            InitMsIme();
+            if (_feLang) {
+                ADDY_MORRSLT* pRes = nullptr;
+                HRESULT hr = _feLang->GetJMorphResult(
+                    FELANG_REQ_CONV,
+                    FELANG_CMODE_PLAURALCLAUSE | FELANG_CMODE_PHRASEPREDICT | FELANG_CMODE_BESTFIRST,
+                    (INT)reading.size(), reading.c_str(), nullptr, &pRes);
+                if (SUCCEEDED(hr) && pRes) {
+                    if (pRes->cWDD >= 2 && pRes->pWDD != nullptr) {
+                        size_t covered = 0;
+                        bool valid = true;
+                        std::vector<std::wstring> msClauses;
+                        std::vector<std::wstring> msSurf;   // MS-IME display text of each clause ("" = unknown)
+                        const std::wstring msOut = (pRes->pwchOutput && pRes->cchOutput > 0)
+                            ? std::wstring(pRes->pwchOutput, pRes->cchOutput) : std::wstring();
+                        // v1.2.0-pre.13: pWDD entries are WORDS (morphemes), not bunsetsu. A new clause starts only
+                        // where MS-IME sets fPhrase; following words (particles, auxiliaries, inflections) are merged
+                        // into the current clause. (Treating every word as a clause produced 今|置|他 for いまおきた.)
+                        for (int i = 0; i < pRes->cWDD; ++i) {
+                            size_t pos = pRes->pWDD[i].wReadPos;
+                            size_t len = pRes->pWDD[i].cchRead;
+                            if (len == 0 || pos + len > reading.size() || pos < covered) {
+                                valid = false;
+                                break;
+                            }
+                            if (pos > covered) {
+                                msClauses.push_back(reading.substr(covered, pos - covered));
+                                msSurf.emplace_back();
+                            }
+                            bool startsPhrase = pRes->pWDD[i].fPhrase || msClauses.empty() || pos > covered;
+                            std::wstring disp;
+                            size_t dpos = pRes->pWDD[i].wDispPos, dlen = pRes->pWDD[i].cchDisp;
+                            bool dispOk = dlen > 0 && dpos + dlen <= msOut.size();
+                            if (dispOk) disp = msOut.substr(dpos, dlen);
+                            if (startsPhrase) {
+                                msClauses.push_back(reading.substr(pos, len));
+                                msSurf.push_back(dispOk ? disp : std::wstring());
+                            } else {
+                                msClauses.back().append(reading, pos, len);
+                                if (dispOk && !msSurf.back().empty()) msSurf.back() += disp;
+                                else msSurf.back().clear();
+                            }
+                            covered = pos + len;
+                        }
+                        if (valid && covered < reading.size()) {
+                            msClauses.push_back(reading.substr(covered));
+                            msSurf.emplace_back();
+                        }
+                        // pre.13 10k sim: MS-IME splits curated words it does not know (わんおんわん -> わん|おん|わん).
+                        // Re-join 2-4 adjacent clauses whose concatenation (minus a trailing particle) is a
+                        // non-ambiguous trending entry; the merged clause gets no MS hint so Addy decides.
+                        if (valid) {
+                            static constexpr std::wstring_view kTailParticles = L"はがをにのでともへや";
+                            for (size_t i = 0; i + 1 < msClauses.size(); ++i) {
+                                std::wstring cat = msClauses[i];
+                                for (size_t j = i + 1; j < msClauses.size() && j <= i + 3; ++j) {
+                                    cat += msClauses[j];
+                                    bool hit = false;
+                                    for (size_t strip = 0; strip <= 1 && strip < cat.size(); ++strip) {
+                                        if (strip && kTailParticles.find(cat.back()) == std::wstring_view::npos) break;
+                                        std::wstring_view key(cat.data(), cat.size() - strip);
+                                        if (key.size() < 4) break;
+                                        const auto* e = AddyTrending::Find(key);
+                                        if (e && !e->ambiguous) { hit = true; break; }
+                                    }
+                                    if (hit) {
+                                        msClauses[i] = cat;
+                                        msSurf[i].clear();
+                                        msClauses.erase(msClauses.begin() + (std::ptrdiff_t)i + 1, msClauses.begin() + (std::ptrdiff_t)j + 1);
+                                        msSurf.erase(msSurf.begin() + (std::ptrdiff_t)i + 1, msSurf.begin() + (std::ptrdiff_t)j + 1);
+                                        break;
+                                    }
+                                }
+                            }
+                            // pre.13 10k sim round 2: conditional なら after a predicate is not the city 奈良
+                            // (いく|ならえきから -> 行く奈良駅から). Move なら into the predicate clause.
+                            static constexpr std::wstring_view kPredEnd = L"うくぐすつぬぶむるただい";
+                            for (size_t i = 1; i < msClauses.size(); ++i) {
+                                const std::wstring& pr = msClauses[i - 1];
+                                if (msClauses[i].size() < 2 || msClauses[i].compare(0, 2, L"なら") != 0) continue;
+                                if (msSurf[i].empty() || msSurf[i][0] != L'奈') continue;
+                                if (pr.size() < 2 || kPredEnd.find(pr.back()) == std::wstring_view::npos) continue;
+                                msClauses[i - 1] += L"なら";
+                                if (!msSurf[i - 1].empty()) msSurf[i - 1] += L"なら";
+                                msClauses[i].erase(0, 2);
+                                msSurf[i].clear();
+                                if (msClauses[i].empty()) {
+                                    msClauses.erase(msClauses.begin() + (std::ptrdiff_t)i);
+                                    msSurf.erase(msSurf.begin() + (std::ptrdiff_t)i);
+                                }
+                            }
+                        }
+                        // v1.2.1: where MS-IME and the statistical engine disagree, the model's cost margin decides.
+                        if (valid && hasStat) ArbitrateMsWithStat(reading, msClauses, msSurf, stat, statLat, statTuning.overrideMargin, true,
+                                                                  statTuning.overrideUnreachable);
+                        // v1.2.1 three-way: what Addy alone would write (its own lattice, corrected by the model) is
+                        // compared with MS-IME's rendering, region by region.
+                        if (valid && hasStat && hasVit && !vpath.empty() && msClauses.size() >= 2 && TriArbitrationOn()) {
+                            std::vector<std::wstring> adClauses, adSurfs, ownClauses, ownSurfs;
+                            std::vector<char> adLocked, adReplaced;
+                            GroupViterbiClauses(vpath, adClauses, adSurfs);
+                            ownClauses = adClauses;
+                            ownSurfs = adSurfs;
+                            std::vector<StatArbRecord> msLog;
+                            if (statArbLogOn) msLog.swap(statArbLog);
+                            const int hy = AddyHybrid(reading, vpath, stat, statLat, oldHasUser, adClauses, adSurfs, &adLocked, &adReplaced);
+                            if (statArbLogOn) statArbLog.swap(msLog);
+                            if (hy > 0) ArbitrateMsWithAddy(reading, msClauses, msSurf, adClauses, adSurfs, ownClauses, ownSurfs,
+                                                            adReplaced, adLocked, stat, statLat);
+                        }
+                        if (valid && msClauses.size() >= 2) {
+                            _clauseList = msClauses;
+                            for (size_t ci = 0; ci < msClauses.size(); ++ci) {
+                                if (!msSurf[ci].empty()) _clauseHints.emplace_back(msClauses[ci], msSurf[ci]);
+                            }
+                            CoTaskMemFree(pRes);
+                            return msClauses;
+                        }
+                    }
+                    CoTaskMemFree(pRes);
+                }
+            }
+        }
+
+        // 3a. v1.2.1: clauses and per-clause sentence-context hints from the statistical engine alone
+        //     (when Addy's own lattice is not the base, or it found no path).
+        auto statOnly = [&]() {
+            clauses.clear();
+            for (const auto& sg : stat.segments) clauses.push_back(sg.reading);
+            _clauseList = clauses;
+            if (clauses.size() >= 2 || statTuning.singleClauseHint) {
+                for (const auto& sg : stat.segments) _clauseHints.emplace_back(sg.reading, sg.surface);
+            }
+        };
+        if (hasStat && !(hasVit && !vpath.empty())) { statOnly(); return clauses; }
+
+        // 3. Group Viterbi DP Lattice nodes into natural Japanese bunsetsu (Content + trailing Particles/Aux)
+        if (hasVit && !vpath.empty()) {
+            std::vector<std::wstring> surfs;
+            GroupViterbiClauses(vpath, clauses, surfs);
+            // v1.2.1 hybrid: the statistical model re-reads Addy's own rendering and replaces the regions it finds
+            // clearly worse than its own (運動か伊野尾弁当 -> 運動会のお弁当), keeping Addy's tuned spellings elsewhere.
+            if (hasStat) {
+                const std::vector<std::wstring> addySurfs = surfs;
+                const int hy = AddyHybrid(reading, vpath, stat, statLat, oldHasUser, clauses, surfs);
+                if (hy < 0) { statOnly(); return clauses; }
+                if (hy > 0) {
+                    _clauseList = clauses;
+                    // A single clause (one word / one short phrase) had no sentence hint in v1.2.0: Convert()'s own
+                    // first candidate decided. That stays so unless the model actually replaced Addy's rendering.
+                    if (clauses.size() >= 2 || (statTuning.singleClauseHint && surfs != addySurfs)) {
+                        for (size_t ci = 0; ci < clauses.size(); ++ci) {
+                            if (!surfs[ci].empty()) _clauseHints.emplace_back(clauses[ci], surfs[ci]);
+                        }
+                    }
+                    return clauses;
+                }
+            }
+            // pre.13 sim: Addy's own whole-sentence Viterbi surfaces are the sentence-context hint when MS-IME
+            // is off or did not segment (MS-IME off: DEV 67.7% -> 71.9%, holdout 59.9% -> 64.1%).
+            if (clauses.size() >= 2) {
+                _clauseList = clauses;
+                for (size_t ci = 0; ci < clauses.size(); ++ci) _clauseHints.emplace_back(clauses[ci], surfs[ci]);
+            }
+            if (!clauses.empty()) return clauses;
+        }
+
+        clauses.push_back(reading);
+        return clauses;
+    }
+
+    // Streaming live word-by-word conversion while user is still typing!
+    // Converts all completed past words (clauses[0..n-2]) immediately and leaves the last active word as hiragana.
+    bool ConvertStreamingPastWords(
+        const std::wstring& readingKana,
+        const std::wstring& romajiBuf,
+        bool useMsImeFallback,
+        std::wstring& outDisplay) {
+
+        if (readingKana.size() < 2) return false;
+        auto clauses = SegmentIntoClauses(readingKana, useMsImeFallback);
+        if (clauses.size() < 2) return false;
+
+        std::wstring convertedPast;
+        for (size_t i = 0; i + 1 < clauses.size(); ++i) {
+            auto cands = Convert(clauses[i], clauses[i], useMsImeFallback, false, 1);
+            if (!cands.empty()) {
+                convertedPast += cands[0].text;
+            } else {
+                convertedPast += clauses[i];
+            }
+        }
+        outDisplay = convertedPast + clauses.back() + romajiBuf;
+        return true;
+    }
+
+    // Recursive-descent math expression evaluator (e.g. "1+2=" -> "3", "(10+20)/3=" -> "10", "2^10=" -> "1024")
+    // Programmer Radix Converter & Smart Unit Converter (e.g. "0xFF="->"255", "255hex="->"0xFF", "100c="->"212°F", "10inch="->"25.4cm", "1tb="->"1024GB")
+    static bool TryEvaluateUnitOrRadix(const std::wstring& rawAscii, std::wstring& outResult, std::wstring& outLabel) {
+        if (rawAscii.size() < 4 || rawAscii.back() != L'=') return false;
+        std::wstring body;
+        body.reserve(rawAscii.size() - 1);
+        for (size_t i = 0; i + 1 < rawAscii.size(); ++i) body += (wchar_t)towlower(rawAscii[i]);
+
+        // 0. RGB <-> HEX Color Code Converter (e.g. "#FF0080="->"rgb(255, 0, 128)", "rgb(255,0,128)="->"#FF0080")
+        if (body.size() == 7 && body[0] == L'#') {
+            bool allHex = true;
+            for (size_t i = 1; i < 7; ++i) {
+                wchar_t c = body[i];
+                if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'))) { allHex = false; break; }
+            }
+            if (allHex) {
+                unsigned long rgb = std::wcstoul(body.c_str() + 1, nullptr, 16);
+                wchar_t buf[64] = {};
+                wsprintfW(buf, L"rgb(%u, %u, %u)", (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+                outResult = buf; outLabel = L"カラー変換"; return true;
+            }
+        }
+        if (body.size() >= 10 && body.compare(0, 4, L"rgb(") == 0 && body.back() == L')') {
+            unsigned int r = 0, g = 0, b = 0;
+            if (swscanf_s(body.c_str(), L"rgb(%u,%u,%u)", &r, &g, &b) == 3 && r <= 255 && g <= 255 && b <= 255) {
+                wchar_t buf[32] = {};
+                wsprintfW(buf, L"#%02X%02X%02X", r, g, b);
+                outResult = buf; outLabel = L"カラー変換"; return true;
+            }
+        }
+        // 0.5. Quick Discount Calculator (e.g. "5000off20=" -> "4,000円 (20%OFF)")
+        size_t offPos = body.find(L"off");
+        if (offPos != std::wstring::npos && offPos >= 2 && offPos + 3 < body.size()) {
+            wchar_t *e1 = nullptr, *e2 = nullptr;
+            double price = std::wcstod(body.substr(0, offPos).c_str(), &e1);
+            double pct = std::wcstod(body.substr(offPos + 3).c_str(), &e2);
+            if (e1 && *e1 == L'\0' && e2 && *e2 == L'\0' && price > 0 && pct > 0 && pct < 100) {
+                long long discounted = (long long)std::llround(price * (100.0 - pct) / 100.0);
+                outResult = FormatWithCommas(std::to_wstring(discounted)) + L"円";
+                outLabel = L"割引計算";
+                return true;
+            }
+        }
+
+        // 1. Hex / Bin -> Dec (e.g. 0xff=, 0b1010=)
+        if (body.size() >= 3 && body[0] == L'0' && (body[1] == L'x' || body[1] == L'b')) {
+            int base = (body[1] == L'x') ? 16 : 2;
+            wchar_t* endp = nullptr;
+            unsigned long long v = std::wcstoull(body.c_str() + 2, &endp, base);
+            if (endp && *endp == L'\0') {
+                outResult = std::to_wstring(v);
+                outLabel = (base == 16) ? L"16進→10進" : L"2進→10進";
+                return true;
+            }
+            return false;
+        }
+        // 2. Dec -> Hex / Bin (e.g. 255hex=, 42bin=)
+        auto endsWith = [&](const wchar_t* suf) -> bool {
+            size_t sl = wcslen(suf);
+            return body.size() > sl && body.compare(body.size() - sl, sl, suf) == 0;
+        };
+        auto parseNum = [&](size_t sufLen, double& outVal) -> bool {
+            std::wstring ns = body.substr(0, body.size() - sufLen);
+            if (ns.empty()) return false;
+            wchar_t* endp = nullptr;
+            outVal = std::wcstod(ns.c_str(), &endp);
+            return endp && *endp == L'\0' && std::isfinite(outVal);
+        };
+        auto fmtNum = [](double v) -> std::wstring {
+            double r = std::round(v);
+            if (std::fabs(v - r) < 1e-6 && std::fabs(r) < 1e15) return std::to_wstring((long long)r);
+            wchar_t buf[64] = {};
+            swprintf_s(buf, ARRAYSIZE(buf), L"%.6g", v);
+            return buf;
+        };
+        if (endsWith(L"hex")) {
+            double v = 0;
+            if (parseNum(3, v) && v >= 0 && v < 1e15) {
+                wchar_t buf[64] = {};
+                swprintf_s(buf, ARRAYSIZE(buf), L"0x%llX", (unsigned long long)std::llround(v));
+                outResult = buf; outLabel = L"10進→16進"; return true;
+            }
+        } else if (endsWith(L"bin")) {
+            double v = 0;
+            if (parseNum(3, v) && v >= 0 && v <= 4294967295.0) {
+                unsigned long long iv = (unsigned long long)std::llround(v);
+                if (iv == 0) { outResult = L"0b0"; outLabel = L"10進→2進"; return true; }
+                std::wstring b;
+                while (iv > 0) { b.push_back((iv & 1) ? L'1' : L'0'); iv >>= 1; }
+                std::reverse(b.begin(), b.end());
+                outResult = L"0b" + b; outLabel = L"10進→2進"; return true;
+            }
+        }
+        // 3. Smart Unit Conversions (cm, km, kg, c/f temperature, inch, mile, mb/gb/tb)
+        double v = 0;
+        if (endsWith(L"inch") && parseNum(4, v)) { outResult = fmtNum(v * 2.54) + L"cm"; outLabel = L"単位換算"; return true; }
+        if (endsWith(L"mile") && parseNum(4, v)) { outResult = fmtNum(v * 1.60934) + L"km"; outLabel = L"単位換算"; return true; }
+        if (endsWith(L"cm") && parseNum(2, v)) { outResult = fmtNum(v / 100.0) + L"m"; outLabel = L"単位換算"; return true; }
+        if (endsWith(L"km") && parseNum(2, v)) { outResult = fmtNum(v * 1000.0) + L"m"; outLabel = L"単位換算"; return true; }
+        if (endsWith(L"kg") && parseNum(2, v)) { outResult = fmtNum(v * 1000.0) + L"g"; outLabel = L"単位換算"; return true; }
+        if (endsWith(L"mb") && parseNum(2, v)) { outResult = fmtNum(v / 1024.0) + L"GB"; outLabel = L"単位換算"; return true; }
+        if (endsWith(L"gb") && parseNum(2, v)) { outResult = fmtNum(v * 1024.0) + L"MB"; outLabel = L"単位換算"; return true; }
+        if (endsWith(L"tb") && parseNum(2, v)) { outResult = fmtNum(v * 1024.0) + L"GB"; outLabel = L"単位換算"; return true; }
+        if (endsWith(L"c") && parseNum(1, v)) { outResult = fmtNum(v * 9.0 / 5.0 + 32.0) + L"°F"; outLabel = L"温度換算"; return true; }
+        if (endsWith(L"f") && parseNum(1, v)) { outResult = fmtNum((v - 32.0) * 5.0 / 9.0) + L"℃"; outLabel = L"温度換算"; return true; }
+        return false;
+    }
+
+    static bool TryEvaluateMathExpr(const std::wstring& rawAscii, std::wstring& outResult) {
+        if (rawAscii.size() < 4 || rawAscii.back() != L'=') return false;
+        std::wstring expr = rawAscii.substr(0, rawAscii.size() - 1);
+        bool hasDigitOrConst = false, hasOpOrFunc = false;
+        for (wchar_t c : expr) {
+            if (c >= L'0' && c <= L'9') hasDigitOrConst = true;
+            else if (c == L'+' || c == L'-' || c == L'*' || c == L'/' || c == L'^' || c == L'%') hasOpOrFunc = true;
+            else if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z')) { hasOpOrFunc = true; hasDigitOrConst = true; }
+            else if (c != L'.' && c != L'(' && c != L')' && c != L' ') return false;
+        }
+        if (!hasDigitOrConst || !hasOpOrFunc) return false;
+
+        struct Parser {
+            const std::wstring& s;
+            size_t pos = 0;
+            bool ok = true;
+
+            void skip() { while (pos < s.size() && s[pos] == L' ') ++pos; }
+            double parseExpr() {
+                double v = parseTerm();
+                while (ok) {
+                    skip();
+                    if (pos < s.size() && (s[pos] == L'+' || s[pos] == L'-')) {
+                        wchar_t op = s[pos++];
+                        double r = parseTerm();
+                        v = (op == L'+') ? (v + r) : (v - r);
+                    } else break;
+                }
+                return v;
+            }
+            double parseTerm() {
+                double v = parsePower();
+                while (ok) {
+                    skip();
+                    if (pos < s.size() && (s[pos] == L'*' || s[pos] == L'/' || s[pos] == L'%')) {
+                        wchar_t op = s[pos++];
+                        double r = parsePower();
+                        if (op == L'*') v *= r;
+                        else if (op == L'/') {
+                            if (std::fabs(r) < 1e-15) { ok = false; return 0.0; }
+                            v /= r;
+                        } else {
+                            if (std::fabs(r) < 1e-15) { ok = false; return 0.0; }
+                            v = std::fmod(v, r);
+                        }
+                    } else break;
+                }
+                return v;
+            }
+            double parsePower() {
+                double base = parseUnary();
+                skip();
+                if (ok && pos < s.size() && s[pos] == L'^') {
+                    ++pos;
+                    double exp = parsePower();
+                    base = std::pow(base, exp);
+                }
+                return base;
+            }
+            double parseUnary() {
+                skip();
+                if (pos < s.size() && s[pos] == L'+') { ++pos; return parseUnary(); }
+                if (pos < s.size() && s[pos] == L'-') { ++pos; return -parseUnary(); }
+                return parsePrimary();
+            }
+            double parsePrimary() {
+                skip();
+                if (pos < s.size() && s[pos] == L'(') {
+                    ++pos;
+                    double v = parseExpr();
+                    skip();
+                    if (pos < s.size() && s[pos] == L')') ++pos;
+                    else ok = false;
+                    return v;
+                }
+                // Scientific constants & functions (pi, e, sqrt, abs, sin, cos, tan, log, ln, floor, ceil, round)
+                if (pos < s.size() && ((s[pos] >= L'a' && s[pos] <= L'z') || (s[pos] >= L'A' && s[pos] <= L'Z'))) {
+                    size_t start = pos;
+                    while (pos < s.size() && ((s[pos] >= L'a' && s[pos] <= L'z') || (s[pos] >= L'A' && s[pos] <= L'Z'))) ++pos;
+                    std::wstring id;
+                    for (size_t k = start; k < pos; ++k) id += (wchar_t)towlower(s[k]);
+                    if (id == L"pi") return 3.14159265358979323846;
+                    if (id == L"e") return 2.71828182845904523536;
+                    skip();
+                    if (pos >= s.size() || s[pos] != L'(') { ok = false; return 0.0; }
+                    ++pos;
+                    double arg = parseExpr();
+                    skip();
+                    if (pos < s.size() && s[pos] == L')') ++pos;
+                    else { ok = false; return 0.0; }
+                    if (id == L"sqrt") { if (arg < 0) { ok = false; return 0.0; } return std::sqrt(arg); }
+                    if (id == L"abs") return std::fabs(arg);
+                    if (id == L"sin") return std::sin(arg);
+                    if (id == L"cos") return std::cos(arg);
+                    if (id == L"tan") return std::tan(arg);
+                    if (id == L"log") { if (arg <= 0) { ok = false; return 0.0; } return std::log10(arg); }
+                    if (id == L"ln") { if (arg <= 0) { ok = false; return 0.0; } return std::log(arg); }
+                    if (id == L"floor") return std::floor(arg);
+                    if (id == L"ceil") return std::ceil(arg);
+                    if (id == L"round") return std::round(arg);
+                    ok = false;
+                    return 0.0;
+                }
+                size_t start = pos;
+                bool seenDot = false;
+                while (pos < s.size() && ((s[pos] >= L'0' && s[pos] <= L'9') || (!seenDot && s[pos] == L'.'))) {
+                    if (s[pos] == L'.') seenDot = true;
+                    ++pos;
+                }
+                if (pos == start) { ok = false; return 0.0; }
+                return std::wcstod(s.substr(start, pos - start).c_str(), nullptr);
+            }
+        };
+
+        Parser p{ expr, 0, true };
+        double val = p.parseExpr();
+        p.skip();
+        if (!p.ok || p.pos != expr.size() || !std::isfinite(val)) return false;
+
+        double rounded = std::round(val);
+        if (std::fabs(val - rounded) < 1e-9 && std::fabs(rounded) < 1e15) {
+            long long iv = (long long)rounded;
+            outResult = std::to_wstring(iv);
+        } else {
+            wchar_t buf[64] = {};
+            swprintf_s(buf, ARRAYSIZE(buf), L"%.10g", val);
+            outResult = buf;
+        }
+        return !outResult.empty();
+    }
+
+    // Mixed half-width digit + Japanese converter (e.g. "1がつ"->"1月", "2026ねん"->"2026年", "きょうは3じ"->"今日は3時")
+    bool TryConvertMixedDigitJapanese(const std::wstring& reading, bool useMsImeFallback, std::wstring& outConverted) {
+        bool hasDigit = false, hasKana = false;
+        for (wchar_t c : reading) {
+            if (c >= L'0' && c <= L'9') hasDigit = true;
+            else if (c >= 0x3041 && c <= 0x3096) hasKana = true;
+        }
+        if (!hasDigit || !hasKana) return false;
+
+        static const std::unordered_map<std::wstring, std::wstring> kCounters = {
+            { L"がつ", L"月" }, { L"ねん", L"年" }, { L"にち", L"日" }, { L"じ", L"時" },
+            { L"ふん", L"分" }, { L"ぷん", L"分" }, { L"びょう", L"秒" }, { L"えん", L"円" },
+            { L"まんえん", L"万円" }, { L"おくえん", L"億円" }, { L"まん", L"万" }, { L"おく", L"億" },
+            { L"にん", L"人" }, { L"こ", L"個" }, { L"まい", L"枚" }, { L"ほん", L"本" },
+            { L"ぽん", L"本" }, { L"ぼん", L"本" }, { L"さつ", L"冊" }, { L"だい", L"台" },
+            { L"かい", L"回" }, { L"ばん", L"番" }, { L"ばい", L"倍" }, { L"わり", L"割" },
+            { L"さい", L"歳" }, { L"てん", L"点" }, { L"けん", L"件" }, { L"めい", L"名" },
+            { L"ど", L"度" }, { L"い", L"位" }, { L"しょう", L"勝" },
+            { L"ひき", L"匹" }, { L"ぴき", L"匹" }, { L"びき", L"匹" }, { L"とう", L"頭" },
+            { L"はい", L"杯" }, { L"ぱい", L"杯" }, { L"はく", L"泊" }, { L"しょく", L"食" },
+            { L"ちゃく", L"着" }, { L"そく", L"足" }, { L"きょく", L"曲" }, { L"かん", L"巻" },
+            { L"ぎょう", L"行" }, { L"れつ", L"列" }, { L"くみ", L"組" }, { L"はこ", L"箱" },
+            { L"ふくろ", L"袋" }, { L"つう", L"通" }, { L"しゃ", L"社" }, { L"てんぽ", L"店舗" },
+            { L"じかん", L"時間" }, { L"しゅうかん", L"週間" }, { L"かげつ", L"ヶ月" }, { L"ねんかん", L"年間" },
+            { L"きろ", L"km" }, { L"めーとる", L"m" }, { L"せんち", L"cm" }, { L"みり", L"mm" },
+            { L"ぐらむ", L"g" }, { L"りっとる", L"L" }, { L"ばいと", L"バイト" },
+            { L"めが", L"MB" }, { L"ぎが", L"GB" }, { L"てら", L"TB" },
+            { L"もじ", L"文字" }, { L"ぺーじ", L"ページ" }, { L"ぱーせんと", L"%" }
+        };
+
+        outConverted.clear();
+        size_t i = 0, n = reading.size();
+        bool prevWasDigitRun = false;
+        while (i < n) {
+            if (reading[i] >= L'0' && reading[i] <= L'9') {
+                size_t j = i;
+                while (j < n && ((reading[j] >= L'0' && reading[j] <= L'9') || reading[j] == L'.' || reading[j] == L',' || reading[j] == L'-')) {
+                    ++j;
+                }
+                outConverted += reading.substr(i, j - i);
+                i = j;
+                prevWasDigitRun = true;
+            } else {
+                size_t j = i;
+                while (j < n && !(reading[j] >= L'0' && reading[j] <= L'9')) {
+                    ++j;
+                }
+                std::wstring span = reading.substr(i, j - i);
+                // If immediately after a digit run, check counter suffix first (e.g. 1+がつ -> 1月, 3+じ -> 3時)
+                bool matchedCounter = false;
+                if (prevWasDigitRun) {
+                    auto cit = kCounters.find(span);
+                    if (cit != kCounters.end()) {
+                        outConverted += cit->second;
+                        matchedCounter = true;
+                    } else {
+                        // Also check leading counter + trailing particle/clause (e.g. 3じに -> 3時に)
+                        for (size_t clen = std::min((size_t)5, span.size()); clen >= 1; --clen) {
+                            auto cit2 = kCounters.find(span.substr(0, clen));
+                            if (cit2 != kCounters.end()) {
+                                outConverted += cit2->second;
+                                if (clen < span.size()) {
+                                    outConverted += ConvertJpSpanSmart(span.substr(clen), useMsImeFallback);
+                                }
+                                matchedCounter = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!matchedCounter) {
+                    outConverted += ConvertJpSpanSmart(span, useMsImeFallback);
+                }
+                i = j;
+                prevWasDigitRun = false;
+            }
+        }
+        return !outConverted.empty() && outConverted != reading;
+    }
+
+    // pre.13 sim: subsidiary (auxiliary) verbs that follow a te-form are written in Hiragana
+    // (～しております, ～しておいた, ～してみる, ～してくる, ～していく, ～してしまった, ～してもらう).
+    static bool IsSubsidiaryVerbReading(const std::wstring& r) {
+        if (r.size() < 2 || r.size() > 9) return false;
+        static constexpr std::wstring_view kStems[] = {
+            L"おります", L"おりまし", L"おりませ", L"おいて", L"おいた", L"おく", L"おきま", L"おこう", L"おけば",
+            L"みる", L"みた", L"みて", L"みま", L"みよう", L"みれば",
+            L"くる", L"くれる", L"くれた", L"くれて", L"くれま", L"くれな",
+            L"きます", L"きまし", L"きた", L"きて",
+            L"いく", L"いった", L"いって", L"いきま", L"いこう",
+            L"あげる", L"あげた", L"あげて", L"あげま", L"もらう", L"もらっ", L"もらい", L"もらえ",
+            L"しまう", L"しまった", L"しまって", L"しまいま", L"しまお",
+            L"いる", L"いた", L"いて", L"います", L"いまし", L"いませ", L"ほしい", L"ほしかっ", L"いただ"
+        };
+        std::wstring_view v(r);
+        for (auto s : kStems) {
+            if (v.size() >= s.size() && v.substr(0, s.size()) == s) return true;
+        }
+        return false;
+    }
+
+    // Symbol / emoji / private-use character (anything that is not ASCII, kana, kanji or full-width forms).
+    static bool HasSymbolChar(const std::wstring& t) {
+        for (wchar_t c : t) {
+            if ((c >= 0x80 && c < 0x3000) || (c >= 0xD800 && c <= 0xDFFF) || (c >= 0xE000 && c <= 0xF8FF)) return true;
+        }
+        return false;
+    }
+
+    // pre.13 sim: clause-level #1 sanity pass, derived from the 1000-sentence virtual typing simulation.
+    // Only reorders (or adds the plain reading); never touches user-dictionary / personal-learning #1.
+    // v1.2.4: the #1 candidate follows the everyday notation: Hiragana for words whose Kanji is outside the
+    // jouyou list or is usually avoided (嵌る, 繋ぐ, 捗る, 喧嘩, 一旦, 目処), no Katakana emphasis (ズレ, ハマる, マシ),
+    // full okurigana for compound verbs' nouns (引っ越し, 乗り換え, 締め切り). The previous #1 stays as #2.
+    // (In the 9,700 tuning sentences the left-hand spellings never occur in the expected text.)
+    void ApplyNotationPrefs(const std::wstring& reading, std::vector<CandidateItem>& result) const {
+        if (result.empty() || reading.empty() || !_mappedStat.IsOpen() || Tune(L"notation", 1) == 0) return;
+        const CandidateItem& top = result[0];
+        if (top.isUserWord || top.isAutoEnglish || top.annotation == L"学習" || top.annotation == L"連想学習") return;
+        // v1.2.7 (ADDY_TUNE homo127, default all on): how the collocation table reads particles (Collocation.h).
+        {
+            const int h = Tune(L"homo127", 8191 & ~128);
+            gCollocationOptions.topicTte = (h & 4) != 0;
+            gCollocationOptions.honorific = (h & 8) != 0;
+            gCollocationOptions.commaAny = (h & 16) != 0;
+        }
+        struct Pref { std::wstring_view from, to, readingHas; int guard; }; // guard 1 = no Kanji before, 2 = no Katakana around
+        static constexpr Pref kPrefs[] = {
+            {L"ズレ", L"ずれ", L"ずれ", 2}, {L"畳ん", L"たたん", L"たたん", 1}, {L"畳み", L"たたみ", L"たたみ", 1},
+            {L"畳む", L"たたむ", L"たたむ", 1}, {L"畳ま", L"たたま", L"たたま", 1}, {L"畳め", L"たため", L"たため", 1},
+            {L"ハマっ", L"はまっ", L"はまっ", 2}, {L"ハマり", L"はまり", L"はまり", 2}, {L"ハマる", L"はまる", L"はまる", 2},
+            {L"ハマら", L"はまら", L"はまら", 2}, {L"嵌", L"はま", L"はま", 0}, {L"美味し", L"おいし", L"おいし", 0},
+            {L"喧嘩", L"けんか", L"けんか", 0}, {L"一旦", L"いったん", L"いったん", 0}, {L"目処", L"めど", L"めど", 0},
+            {L"途端", L"とたん", L"とたん", 0}, {L"繋", L"つな", L"つな", 0}, {L"マシ", L"まし", L"まし", 2},
+            {L"嘘", L"うそ", L"うそ", 0}, {L"栞", L"しおり", L"しおり", 0}, {L"軋", L"きし", L"きし", 0},
+            {L"凌", L"しの", L"しの", 0}, {L"嵩張", L"かさば", L"かさば", 0}, {L"嵩", L"かさ", L"かさ", 0}, {L"捌", L"さば", L"さば", 0},
+            {L"オネエチャン", L"お姉ちゃん", L"おねえちゃん", 0},
+            {L"捗", L"はかど", L"はかど", 0}, {L"痺", L"しび", L"しび", 0}, {L"賑", L"にぎ", L"にぎ", 0},
+            {L"称え", L"たたえ", L"たたえ", 0}, {L"概ね", L"おおむね", L"おおむね", 0},
+            {L"引越し", L"引っ越し", L"ひっこし", 0}, {L"引越", L"引っ越し", L"ひっこし", 0},
+            {L"乗換え", L"乗り換え", L"のりかえ", 0}, {L"乗換", L"乗り換え", L"のりかえ", 0},
+            {L"詰替え", L"詰め替え", L"つめかえ", 0}, {L"詰替", L"詰め替え", L"つめかえ", 0},
+            {L"締切り", L"締め切り", L"しめきり", 0}, {L"締切", L"締め切り", L"しめきり", 0},
+            {L"張替え", L"張り替え", L"はりかえ", 0}, {L"張替", L"張り替え", L"はりかえ", 0},
+            {L"バッサリ", L"ばっさり", L"ばっさり", 0}, {L"ホッと", L"ほっと", L"ほっと", 0},
+            {L"良かっ", L"よかっ", L"よかっ", 1}, {L"良く", L"よく", L"よく", 1}, {L"良さ", L"よさ", L"よさ", 1},
+            // v1.2.5: words written with Kanji outside the jouyou list (or a jouyou Kanji with a reading outside the
+            // list) are written in Kana. In the 9,000 tuning sentences of v1.2.5 the Kanji spelling never occurs
+            // (溜ま 0 : たま 17, 茹 0 : ゆ 37, 綺麗 0 : きれい 18, 怪我 0 : けが 16, 嬉し 0 : うれし 18).
+            // (醤油・味噌・絆創膏 are not here: the 30,000 generated sentences write them in Kanji.)
+            {L"捻挫", L"ねんざ", L"ねんざ", 0}, {L"喘息", L"ぜんそく", L"ぜんそく", 0}, {L"癇癪", L"かんしゃく", L"かんしゃく", 0},
+            {L"椎茸", L"しいたけ", L"しいたけ", 0}, {L"揉", L"も", L"も", 0}, {L"溜", L"た", L"た", 0}, {L"茹", L"ゆ", L"ゆ", 0},
+            {L"痒", L"かゆ", L"かゆ", 0}, {L"真似", L"まね", L"まね", 0}, {L"煙草", L"たばこ", L"たばこ", 0},
+            {L"惚れ", L"ぼれ", L"ぼれ", 0}, {L"惚れ", L"ほれ", L"ほれ", 0}, {L"馳走", L"ちそう", L"ちそう", 0},
+            {L"裾分け", L"すそ分け", L"すそわけ", 0}, {L"骨粗鬆症", L"骨粗しょう症", L"こつそしょうしょう", 0},
+            {L"爪楊枝", L"つまようじ", L"つまようじ", 0}, {L"台詞", L"せりふ", L"せりふ", 0}, {L"眩し", L"まぶし", L"まぶし", 0},
+            {L"紫陽花", L"あじさい", L"あじさい", 0}, {L"提灯", L"ちょうちん", L"ちょうちん", 0}, {L"埴輪", L"はにわ", L"はにわ", 0},
+            {L"神輿", L"みこし", L"みこし", 0}, {L"躾", L"しつけ", L"しつけ", 0}, {L"蒔", L"ま", L"ま", 0}, {L"撒", L"ま", L"ま", 0},
+            {L"糞", L"ふん", L"ふん", 0}, {L"籾", L"もみ", L"もみ", 0}, {L"蹄", L"ひづめ", L"ひづめ", 0}, {L"鞘", L"さや", L"さや", 0},
+            {L"柑橘", L"かんきつ", L"かんきつ", 0}, {L"懐く", L"なつく", L"なつく", 0}, {L"懐い", L"なつい", L"なつい", 0},
+            {L"懐か", L"なつか", L"なつかな", 0}, {L"麹", L"こうじ", L"こうじ", 0}, {L"鯖", L"さば", L"さば", 0},
+            {L"匂", L"にお", L"にお", 0}, {L"臭う", L"におう", L"におう", 0}, {L"臭っ", L"におっ", L"におっ", 0},
+            {L"剥が", L"はが", L"はが", 0}, {L"剥く", L"むく", L"むく", 0}, {L"剥い", L"むい", L"むい", 0}, {L"剥け", L"むけ", L"むけ", 0},
+            {L"鳩", L"ハト", L"はと", 0}, {L"雀", L"スズメ", L"すずめ", 0}, {L"猪", L"イノシシ", L"いのしし", 0},
+            {L"蝶", L"チョウ", L"ちょう", 0}, {L"苺", L"イチゴ", L"いちご", 0}, {L"葡萄", L"ブドウ", L"ぶどう", 0},
+            {L"林檎", L"リンゴ", L"りんご", 0}, {L"兎", L"ウサギ", L"うさぎ", 0}, {L"蜜柑", L"ミカン", L"みかん", 0},
+            {L"人参", L"にんじん", L"にんじん", 0}, {L"南瓜", L"かぼちゃ", L"かぼちゃ", 0}, {L"生姜", L"しょうが", L"しょうが", 0},
+            {L"胡椒", L"こしょう", L"こしょう", 0}, {L"茄子", L"なす", L"なす", 0}, {L"牛蒡", L"ごぼう", L"ごぼう", 0},
+            {L"綺麗", L"きれい", L"きれい", 0}, {L"嬉し", L"うれし", L"うれし", 0}, {L"沢山", L"たくさん", L"たくさん", 0},
+            {L"怪我", L"けが", L"けが", 0}, {L"可愛", L"かわい", L"かわい", 0}, {L"勿論", L"もちろん", L"もちろん", 0},
+            {L"呟", L"つぶや", L"つぶや", 0}, {L"噂", L"うわさ", L"うわさ", 0}, {L"拘", L"こだわ", L"こだわ", 0},
+            {L"凄", L"すご", L"すご", 0}, {L"揃", L"そろ", L"そろ", 0}, {L"貰", L"もら", L"もら", 0}, {L"殆ど", L"ほとんど", L"ほとんど", 0},
+            {L"暫く", L"しばらく", L"しばらく", 0}, {L"流石", L"さすが", L"さすが", 0}, {L"滅茶苦茶", L"めちゃくちゃ", L"めちゃくちゃ", 0},
+            {L"今更", L"今さら", L"いまさら", 0}, {L"活か", L"生か", L"いか", 1}, {L"吹替", L"吹き替え", L"ふきかえ", 0},
+            {L"待受け", L"待ち受け", L"まちうけ", 0}, {L"待受", L"待ち受け", L"まちうけ", 0}, {L"塗替え", L"塗り替え", L"ぬりかえ", 0},
+            {L"取扱い", L"取り扱い", L"とりあつかい", 0}, {L"取扱", L"取り扱い", L"とりあつかい", 0},
+            {L"気持が", L"気持ちが", L"きもちが", 0}, {L"気持で", L"気持ちで", L"きもちで", 0}, {L"気持を", L"気持ちを", L"きもちを", 0},
+            {L"気持に", L"気持ちに", L"きもちに", 0}, {L"気持は", L"気持ちは", L"きもちは", 0}, {L"気持も", L"気持ちも", L"きもちも", 0},
+            {L"無し", L"なし", L"なし", 1}, {L"鰹", L"かつお", L"かつお", 0}, {L"痰", L"たん", L"たん", 0}, {L"団扇", L"うちわ", L"うちわ", 0},
+            {L"随分", L"ずいぶん", L"ずいぶん", 0}, {L"追い付", L"追いつ", L"おいつ", 0}, {L"間もなく", L"まもなく", L"まもなく", 0},
+            {L"ニンニク", L"にんにく", L"にんにく", 2}, {L"トロトロ", L"とろとろ", L"とろとろ", 2},
+            // Mimetic words in Katakana are written in Hiragana (0 : 15 in the tuning sentences).
+            {L"ドキドキ", L"どきどき", L"どきどき", 2}, {L"ボロボロ", L"ぼろぼろ", L"ぼろぼろ", 2}, {L"ジメジメ", L"じめじめ", L"じめじめ", 2},
+            {L"ポカポカ", L"ぽかぽか", L"ぽかぽか", 2}, {L"チカチカ", L"ちかちか", L"ちかちか", 2}, {L"グツグツ", L"ぐつぐつ", L"ぐつぐつ", 2},
+            {L"コトコト", L"ことこと", L"ことこと", 2}, {L"ヒヤッと", L"ひやっと", L"ひやっと", 2}, {L"ドキッと", L"どきっと", L"どきっと", 2},
+            {L"ズバリ", L"ずばり", L"ずばり", 2}, {L"ハンコ", L"はんこ", L"はんこ", 2}, {L"セリフ", L"せりふ", L"せりふ", 2},
+            {L"ヒヤヒヤ", L"ひやひや", L"ひやひや", 2}, {L"ハラハラ", L"はらはら", L"はらはら", 2}, {L"ウトウト", L"うとうと", L"うとうと", 2},
+            // Hiragana 何 words the model leaves in Kana (何の 3 : なんの 0, 何か 11 : なにか 0).
+            {L"なんの", L"何の", L"なんの", 3}, {L"なにか", L"何か", L"なにか", 3},
+            // v1.2.6 (from 辛 on; ADDY_TUNE notation126=0 turns them off): Kanji outside the jouyou list, readings
+            // outside it, standard okurigana and the everyday Kana words. guard 4 = no Kanji after, 5 = Kanji after.
+            {L"辛", L"つら", L"つら", 1}, {L"ハサミ", L"はさみ", L"はさみ", 2}, {L"予め", L"あらかじめ", L"あらかじめ", 0},
+            {L"折角", L"せっかく", L"せっかく", 0},
+            {L"ただ今", L"ただいま", L"ただいま", 0}, {L"只今", L"ただいま", L"ただいま", 0}, {L"御足労", L"ご足労", L"ごそくろう", 0},
+            {L"お陰様", L"おかげさま", L"おかげさま", 0}, {L"お陰", L"おかげ", L"おかげ", 0}, {L"控え目", L"控えめ", L"ひかえめ", 0}, {L"少な目", L"少なめ", L"すくなめ", 0},
+            {L"多目", L"多め", L"おおめ", 0}, {L"涼し気", L"涼しげ", L"すずしげ", 0}, {L"悲し気", L"悲しげ", L"かなしげ", 0},
+            {L"向っ", L"向かっ", L"むかっ", 0}, {L"向わ", L"向かわ", L"むかわ", 0}, {L"話始", L"話し始", L"はなしはじ", 0},
+            {L"思いの外", L"思いのほか", L"おもいのほか", 0}, {L"お替り", L"おかわり", L"おかわり", 0}, {L"お代わり", L"おかわり", L"おかわり", 0},
+            {L"詰将棋", L"詰め将棋", L"つめしょうぎ", 0}, {L"茶碗", L"茶わん", L"ちゃわん", 0}, {L"濡", L"ぬ", L"ぬ", 0},
+            {L"ヶ所", L"か所", L"かしょ", 0}, {L"カ所", L"か所", L"かしょ", 0}, {L"ヵ所", L"か所", L"かしょ", 0},
+            {L"真っ直ぐ", L"まっすぐ", L"まっすぐ", 0}, {L"真っすぐ", L"まっすぐ", L"まっすぐ", 0},
+            {L"癒さ", L"癒やさ", L"いやさ", 0}, {L"癒し", L"癒やし", L"いやし", 0}, {L"癒す", L"癒やす", L"いやす", 0},
+            {L"被っ", L"かぶっ", L"かぶっ", 0}, {L"被る", L"かぶる", L"かぶる", 0}, {L"被ら", L"かぶら", L"かぶら", 0},
+            {L"止ん", L"やん", L"やん", 0}, {L"止む", L"やむ", L"やむ", 0}, {L"止ま", L"やま", L"やま", 0},
+            {L"大匙", L"大さじ", L"おおさじ", 0}, {L"小匙", L"小さじ", L"こさじ", 0}, {L"飴", L"あめ", L"あめ", 0},
+            {L"兜", L"かぶと", L"かぶと", 0}, {L"藁", L"わら", L"わら", 0}, {L"奢", L"おご", L"おご", 0}, {L"湯煎", L"湯せん", L"ゆせん", 0},
+            {L"ぼた餅", L"ぼたもち", L"ぼたもち", 0}, {L"流鏑馬", L"やぶさめ", L"やぶさめ", 0}, {L"擦りむ", L"すりむ", L"すりむ", 0},
+            {L"イライラ", L"いらいら", L"いらいら", 2}, {L"ベタつ", L"べたつ", L"べたつ", 2}, {L"コショウ", L"こしょう", L"こしょう", 2},
+            {L"ニオイ", L"におい", L"におい", 2}, {L"トン汁", L"豚汁", L"とんじる", 0},
+            {L"取次ぎ", L"取り次ぎ", L"とりつぎ", 0},
+            {L"お支払", L"お支払い", L"おしはらい", 5}, {L"寝付き", L"寝つき", L"ねつき", 0},
+            {L"喋", L"しゃべ", L"しゃべ", 0}, {L"失く", L"なく", L"なく", 0}, {L"埃", L"ぼこり", L"ぼこり", 0}, {L"埃", L"ほこり", L"ほこり", 0},
+            {L"凹", L"へこ", L"へこ", 0}, {L"日向ぼっこ", L"日なたぼっこ", L"ひなたぼっこ", 0}, {L"煽", L"あお", L"あお", 0},
+            {L"蛹", L"さなぎ", L"さなぎ", 0}, {L"女将", L"おかみ", L"おかみ", 0}, {L"大晦日", L"大みそか", L"おおみそか", 0},
+            {L"密か", L"ひそか", L"ひそか", 0}, {L"お家", L"おうち", L"おうち", 0}, {L"柚子", L"ゆず", L"ゆず", 0},
+            {L"騙る", L"かたる", L"かたる", 0}, {L"騙っ", L"かたっ", L"かたっ", 0}, {L"騙ら", L"かたら", L"かたら", 0}, {L"騙り", L"かたり", L"かたり", 0},
+            {L"馴染", L"なじ", L"なじ", 0}, {L"梯子", L"はしご", L"はしご", 0}, {L"石鹸", L"石けん", L"せっけん", 0},
+            {L"温め", L"ぬるめ", L"ぬるめ", 0},
+            {L"錆び", L"さび", L"さび", 0}, {L"錆", L"さび", L"さび", 0},
+            {L"壺", L"つぼ", L"つぼ", 0}, {L"壷", L"つぼ", L"つぼ", 0}, {L"瓦礫", L"がれき", L"がれき", 0}, {L"河童", L"かっぱ", L"かっぱ", 0},
+            {L"焼き立て", L"焼きたて", L"やきたて", 0}, {L"炊き立て", L"炊きたて", L"たきたて", 0},
+            {L"お話でき", L"お話しでき", L"おはなしでき", 0}, {L"お話して", L"お話しして", L"おはなしして", 0},
+            {L"ギリギリ", L"ぎりぎり", L"ぎりぎり", 2}, {L"フラフラ", L"ふらふら", L"ふらふら", 2}, {L"ヒヤリ", L"ひやり", L"ひやり", 2},
+            {L"ピカピカ", L"ぴかぴか", L"ぴかぴか", 2}, {L"シャキッと", L"しゃきっと", L"しゃきっと", 2}, {L"サラッと", L"さらっと", L"さらっと", 2},
+            {L"サクサク", L"さくさく", L"さくさく", 2}, {L"タスキ", L"たすき", L"たすき", 2}, {L"デンプン", L"でんぷん", L"でんぷん", 2},
+            {L"ダイフク", L"大福", L"だいふく", 2}};
+        auto isKanjiCh = [](wchar_t c) { return (c >= 0x4E00 && c <= 0x9FFF) || c == L'々'; };
+        auto isKataCh = [](wchar_t c) { return c >= 0x30A1 && c <= 0x30FC; };
+        auto isHiraCh = [](wchar_t c) { return c >= 0x3041 && c <= 0x3096; };
+        std::wstring t = top.text;
+        bool changed = false;
+        // The v1.2.5 rows start at 捻挫 (ADDY_TUNE notation125=0 turns them off for measuring).
+        static const size_t kFirst125 = [] {
+            size_t k = 0;
+            while (k < std::size(kPrefs) && kPrefs[k].from != L"捻挫") ++k;
+            return k;
+        }();
+        const bool use125 = Tune(L"notation125", 1) != 0;
+        static const size_t kFirst126 = [] {
+            size_t k = 0;
+            while (k < std::size(kPrefs) && kPrefs[k].from != L"辛") ++k;
+            return k;
+        }();
+        const bool use126 = Tune(L"notation126", 1) != 0;
+        for (size_t pi = 0; pi < std::size(kPrefs); ++pi) {
+            const Pref& p = kPrefs[pi];
+            if (!use125 && pi >= kFirst125) break;
+            if (!use126 && pi >= kFirst126) break;
+            if (reading.find(p.readingHas) == std::wstring::npos) continue;
+            for (size_t pos = t.find(p.from); pos != std::wstring::npos; pos = t.find(p.from, pos + p.to.size())) {
+                const size_t end = pos + p.from.size();
+                if (p.guard == 4 && end < t.size() && isKanjiCh(t[end])) continue;
+                if (p.guard == 5 && !(end < t.size() && isKanjiCh(t[end]))) continue;
+                if (p.guard == 1 && pos > 0 && isKanjiCh(t[pos - 1])) continue;
+                if (p.guard == 3 && pos > 0 && isHiraCh(t[pos - 1])) continue;
+                if (p.guard == 2 && ((pos > 0 && isKataCh(t[pos - 1])) || (end < t.size() && isKataCh(t[end])))) continue;
+                t.replace(pos, p.from.size(), p.to);
+                changed = true;
+            }
+        }
+        if (!changed || t == top.text) return;
+        for (size_t k = 1; k < result.size(); ++k) {
+            if (result[k].text != t) continue;
+            CandidateItem it = std::move(result[k]);
+            result.erase(result.begin() + (std::ptrdiff_t)k);
+            result.insert(result.begin(), std::move(it));
+            return;
+        }
+        result.insert(result.begin(), CandidateItem{ t, L"表記", false, false, false, false });
+    }
+
+    // v1.2.7: notation of the #1 candidate decided by the kana around a word, not by the word itself
+    // (ADDY_TUNE nota127=0 turns it off). The text before the clause (prevContext) counts as the left side,
+    // so a rule also works when the clause boundary falls right before the word.
+    //   1. Noun + 無し (without): 予約無しで -> 予約なしで, 休憩無しで -> 休憩なしで. Lexicalised words keep the
+    //      Kanji (台無し, 名無し, 能無し, 根無し, 底無し, 一文無し).
+    //   2. 要る (need) after が／は／も／か: 同意が要る -> 同意がいる, 勇気が要った -> 勇気がいった.
+    //   3. Quotative と + 見られる／見ている／見ており (presumption, news style): 原因と見られる -> 原因とみられる,
+    //      なると見ている -> なるとみている. Not after っと／ふと (ずっと見ていた, ちょっと見て).
+    void ApplyNotationGrammar127(const std::wstring& reading, const std::wstring& prevContext,
+                                 std::vector<CandidateItem>& result) const {
+        if (result.empty() || reading.empty() || !_mappedStat.IsOpen() || Tune(L"nota127", 1) == 0) return;
+        const CandidateItem& top = result[0];
+        if (top.isUserWord || top.isAutoEnglish || top.annotation == L"学習" || top.annotation == L"連想学習") return;
+        auto isKanjiCh = [](wchar_t c) { return (c >= 0x4E00 && c <= 0x9FFF) || c == L'々'; };
+        std::wstring t = top.text;
+        if (t.find(L'無') == std::wstring::npos && t.find(L'要') == std::wstring::npos && t.find(L'見') == std::wstring::npos) return;
+        // Character before position pos of t, looking into the previous clauses when pos == 0.
+        auto before = [&](const std::wstring& s, size_t pos, size_t back) -> wchar_t {
+            if (pos >= back) return s[pos - back];
+            const size_t k = back - pos;
+            return prevContext.size() >= k ? prevContext[prevContext.size() - k] : 0;
+        };
+        bool changed = false;
+        // 1. 無し
+        if (Tune(L"nota127n", 1) && reading.find(L"なし") != std::wstring::npos) {
+            for (size_t pos = t.find(L"無し"); pos != std::wstring::npos; pos = t.find(L"無し", pos + 1)) {
+                const wchar_t b1 = before(t, pos, 1);
+                if (!isKanjiCh(b1) || std::wstring_view(L"台名能根底文").find(b1) != std::wstring_view::npos) continue;
+                t.replace(pos, 2, L"なし");
+                changed = true;
+            }
+        }
+        // 2. 要る
+        if (Tune(L"nota127i", 1) && reading.find(L'い') != std::wstring::npos) {
+            for (size_t pos = t.find(L'要'); pos != std::wstring::npos; pos = t.find(L'要', pos + 1)) {
+                if (pos + 1 >= t.size() || std::wstring_view(L"るりっられ").find(t[pos + 1]) == std::wstring_view::npos) continue;
+                const wchar_t b1 = before(t, pos, 1);
+                if (std::wstring_view(L"がはもか").find(b1) == std::wstring_view::npos || b1 == 0) continue;
+                t[pos] = L'い';
+                changed = true;
+            }
+        }
+        // 3. と見られる
+        if (Tune(L"nota127m", 1) && reading.find(L'み') != std::wstring::npos) {
+            for (size_t pos = t.find(L'見'); pos != std::wstring::npos; pos = t.find(L'見', pos + 1)) {
+                const std::wstring_view rest = std::wstring_view(t).substr(pos + 1);
+                const bool passive = rest.substr(0, 2) == L"られ";
+                const bool watching = rest.substr(0, 2) == L"てい" || rest.substr(0, 2) == L"てお";
+                if (!passive && !watching) continue;
+                if (before(t, pos, 1) != L'と') continue;
+                const wchar_t b2 = before(t, pos, 2);
+                // plain-form ending before と (なると見ている); a noun before と only with 見られる (原因と見られる)
+                const bool plainEnd = b2 && std::wstring_view(L"るただい").find(b2) != std::wstring_view::npos;
+                const bool nounEnd = isKanjiCh(b2) && b2 != L'度';
+                if (!(plainEnd || (passive && nounEnd))) continue;
+                t[pos] = L'み';
+                changed = true;
+            }
+        }
+        if (!changed || t == top.text) return;
+        for (size_t k = 1; k < result.size(); ++k) {
+            if (result[k].text != t) continue;
+            CandidateItem it = std::move(result[k]);
+            result.erase(result.begin() + (std::ptrdiff_t)k);
+            result.insert(result.begin(), std::move(it));
+            return;
+        }
+        result.insert(result.begin(), CandidateItem{ t, L"表記", false, false, false, false });
+    }
+
+    void PolishTopCandidate(const std::wstring& reading, const std::wstring& prevContext,
+                            std::vector<CandidateItem>& result, bool useMsIme) const {
+        if (result.empty() || reading.empty()) return;
+        for (wchar_t c : reading) {
+            if (!((c >= 0x3041 && c <= 0x3096) || c == L'ー')) return;
+        }
+        const CandidateItem& top = result[0];
+        if (top.isUserWord || top.isAutoEnglish || top.annotation == L"学習" || top.annotation == L"連想学習") return;
+        // v1.2.7 (ADDY_TUNE homo127, default all on): how the collocation table reads particles (Collocation.h).
+        {
+            const int h = Tune(L"homo127", 8191 & ~128);
+            gCollocationOptions.topicTte = (h & 4) != 0;
+            gCollocationOptions.honorific = (h & 8) != 0;
+            gCollocationOptions.commaAny = (h & 16) != 0;
+        }
+
+        auto promote = [&](size_t idx) {
+            if (idx == 0 || idx >= result.size()) return;
+            CandidateItem it = std::move(result[idx]);
+            result.erase(result.begin() + (std::ptrdiff_t)idx);
+            result.insert(result.begin(), std::move(it));
+        };
+        auto findText = [&](const std::wstring& t) -> size_t {
+            for (size_t k = 0; k < result.size(); ++k) if (result[k].text == t) return k;
+            return result.size();
+        };
+
+        const bool hintsLive = !_clauseHints.empty() && GetTickCount64() - _clauseHintsTick < 120000;
+        const std::wstring* hint = nullptr;
+        if (hintsLive) {
+            for (const auto& h : _clauseHints) if (h.first == reading) { hint = &h.second; break; }
+        }
+        auto promoteOrInsert = [&](const std::wstring& t, const wchar_t* ann) {
+            size_t k = findText(t);
+            if (k < result.size()) promote(k);
+            else result.insert(result.begin(), CandidateItem{ t, ann, false, false, false, false });
+        };
+        // v1.2.4: a Kana numeral phrase found by NumberPhrase.h (二時間, 五階に, 十九日から) is final.
+        if (hint && !hint->empty() && !_numClauses.empty() && _numClauses.count(reading)) {
+            promoteOrInsert(*hint, L"文脈");
+            return;
+        }
+        auto isKanji = [](wchar_t c) { return (c >= 0x4E00 && c <= 0x9FFF) || c == L'々'; };
+        auto allKanji = [&](const std::wstring& t) {
+            if (t.empty()) return false;
+            for (wchar_t c : t) if (!isKanji(c)) return false;
+            return true;
+        };
+        auto endsWith = [](const std::wstring& s, std::wstring_view suf) {
+            return s.size() >= suf.size() && std::wstring_view(s).substr(s.size() - suf.size()) == suf;
+        };
+        const wchar_t prevLast = prevContext.empty() ? 0 : prevContext.back();
+        const bool prevNounEnd = prevLast && (isKanji(prevLast) || (prevLast >= 0x30A1 && prevLast <= 0x30FA) || prevLast == L'ー');
+
+        // G. Grammar constraints from the 10,000-sentence simulation. They outrank the sentence hint because they
+        //    catch errors MS-IME's whole-sentence conversion itself makes (機能の漫画, 神戸以降, 肉じゃがに使用).
+        // G1. A sentence-final volitional / desiderative verb is never a bare noun after a case particle or a
+        //     particle-less noun: 一緒に移行 -> 行こう, 肉じゃがに使用 -> しよう, コーラを解体 -> 買いたい.
+        {
+            bool finalClause = false;
+            if (!_clauseList.empty() && hintsLive) {
+                size_t idx = _clauseList.size();
+                for (size_t k = _clauseList.size(); k-- > 0;) if (_clauseList[k] == reading) { idx = k; break; }
+                if (idx < _clauseList.size()) {
+                    finalClause = true;
+                    for (size_t k = idx + 1; k < _clauseList.size(); ++k) {
+                        const auto& t = _clauseList[k];
+                        if (!(t == L"な" || t == L"よ" || t == L"ね" || t == L"か" || t == L"よね" || t == L"？" || t == L"！" ||
+                              t == L"、" || t == L"。")) { finalClause = false; break; }
+                    }
+                }
+            }
+            bool caseParticle = prevLast == L'を' || prevLast == L'に' || prevLast == L'へ' || prevLast == L'で' ||
+                                prevLast == L'と' || prevLast == L'も';
+            if (finalClause && (caseParticle || prevNounEnd) && reading.size() >= 3) {
+                wchar_t r1 = reading[reading.size() - 2], r2 = reading.back();
+                bool volitional = r2 == L'う' && std::wstring_view(L"こよろおそとのぼもごぞ").find(r1) != std::wstring_view::npos;
+                bool desire = endsWith(reading, L"たい");
+                const std::wstring& eff = (hint && !hint->empty()) ? *hint : top.text;
+                if ((volitional || desire) && allKanji(eff)) {
+                    std::wstring tail = reading.substr(reading.size() - 2);
+                    bool plainOk = reading == L"しよう" || reading == L"しようか" || reading == L"したい";
+                    for (size_t k = 0; k < result.size(); ++k) {
+                        const auto& t = result[k].text;
+                        if (t == eff || !endsWith(t, tail) || IsPureKatakanaWord(t)) continue;
+                        bool hasK = false;
+                        for (wchar_t c : t) if (isKanji(c)) { hasK = true; break; }
+                        if (hasK ? (!allKanji(t) && t.size() <= reading.size() && t.size() >= 3) : (plainOk && t == reading)) {
+                            promote(k); return;
+                        }
+                    }
+                }
+            }
+        }
+        // G2. Sentence-initial きのう(+particle) is the day, not 機能 (MS-IME: 機能の漫画がつまらなかった).
+        if (prevContext.empty() && reading.size() >= 3 && reading.compare(0, 3, L"きのう") == 0) {
+            std::wstring rest = reading.substr(3);
+            if (rest.empty() || rest == L"の" || rest == L"は" || rest == L"から" || rest == L"も" || rest == L"まで") {
+                promoteOrInsert(L"昨日" + rest, L"文脈");
+                return;
+            }
+        }
+        // G3. Place + に + ついた is arrival: 福岡についた -> 着いた (not について / 付いた).
+        if (prevLast == L'に' && prevContext.size() >= 2 && reading.size() >= 3 && reading.compare(0, 2, L"つい") == 0) {
+            std::wstring rest = reading.substr(2);
+            if (rest[0] == L'た' || rest.compare(0, 2, L"てる") == 0 || rest.compare(0, 3, L"ている") == 0 ||
+                rest.compare(0, 3, L"ていま") == 0 || rest.compare(0, 2, L"てた") == 0) {
+                promoteOrInsert(L"着い" + rest, L"文脈");
+                return;
+            }
+        }
+        // G4. Particle-less "noun + かった" in chat is 買った (時計かった / マフラーかっちゃった).
+        if (prevNounEnd && (reading == L"かった" || reading == L"かったよ" || reading == L"かっちゃった" ||
+                            reading == L"かいました" || reading == L"かってきた" || reading == L"かいたい")) {
+            promoteOrInsert(L"買" + reading.substr(1), L"文脈");
+            return;
+        }
+
+        // G4b. Destination/means + に/へ/で + いく-forms is 行く, not 言う (居酒屋に言ったら / バスで言った), unless the
+        //      noun before the particle is a person (先生に言った, 母に言った).
+        if ((prevLast == L'に' || prevLast == L'へ' || prevLast == L'で') && prevContext.size() >= 2 && reading.size() >= 2 &&
+            reading[0] == L'い' && std::wstring_view(L"っきくけこ").find(reading[1]) != std::wstring_view::npos &&
+            !result.empty() && result[0].text[0] == L'言') {
+            std::wstring noun = prevContext.substr(0, prevContext.size() - 1);
+            static constexpr std::wstring_view kPersonTail[] = {
+                L"生", L"長", L"輩", L"人", L"親", L"母", L"父", L"兄", L"姉", L"弟", L"妹", L"君", L"様", L"者", L"司",
+                L"僚", L"下", L"達", L"さん", L"ちゃん", L"くん", L"氏", L"彼", L"女", L"男", L"子", L"方", L"夫", L"妻",
+                L"祖", L"孫", L"娘", L"息", L"手", L"員", L"客", L"師", L"友", L"私", L"僕", L"俺", L"皆", L"みんな", L"誰"};
+            bool person = endsWith(noun, L"よう") || endsWith(noun, L"様"); // 電話するように言って (round 2)
+            for (auto t : kPersonTail) if (endsWith(noun, t)) { person = true; break; }
+            if (!person) {
+                const std::wstring want = L"行" + reading.substr(1);
+                size_t k = findText(want);
+                if (k < result.size()) { promote(k); return; }
+                result.insert(result.begin(), CandidateItem{ want, L"文脈", false, false, false, false });
+                return;
+            }
+        }
+        // G5. Weather talk: "<time word>は/も あつい..." is 暑い (MS-IME: 春休みは厚かった / 今夜は厚くなるらしい).
+        if (reading.size() >= 3 && reading.compare(0, 2, L"あつ") == 0 && prevContext.size() >= 2 &&
+            (prevLast == L'は' || prevLast == L'も')) {
+            wchar_t n = prevContext[prevContext.size() - 2];
+            if (std::wstring_view(L"日週月年夜朝方末後盆晩休").find(n) != std::wstring_view::npos) {
+                for (size_t k = 0; k < result.size(); ++k) {
+                    if (!result[k].text.empty() && result[k].text[0] == L'暑') {
+                        if (k) promote(k);
+                        return;
+                    }
+                }
+            }
+        }
+        // G6. Business honorific ご + する-noun: ご高診を -> ご更新を (only when that spelling is offered).
+        if (reading.size() >= 4 && reading[0] == L'ご') {
+            static constexpr std::wstring_view kGoNouns[] = {
+                L"確認", L"検討", L"更新", L"連絡", L"報告", L"提出", L"送付", L"共有", L"変更", L"調整", L"承認",
+                L"対応", L"協力", L"理解", L"参加", L"案内", L"相談", L"返信", L"依頼", L"注文", L"予約", L"利用",
+                L"記入", L"了承", L"査収", L"説明", L"指導", L"指摘", L"心配", L"迷惑", L"支援", L"準備", L"修正",
+                L"再確認", L"添付", L"手配", L"請求", L"入金", L"送金", L"契約", L"検収", L"回答", L"意見", L"要望"};
+            auto goNoun = [&](const std::wstring& t) {
+                if (t.size() < 3 || t[0] != L'ご') return false;
+                size_t e = 1;
+                while (e < t.size() && isKanji(t[e])) ++e;
+                std::wstring_view core(t.data() + 1, e - 1);
+                for (auto g : kGoNouns) if (core == g) return true;
+                return false;
+            };
+            if (!goNoun(top.text) && !(hint && goNoun(*hint))) {
+                for (size_t k = 1; k < result.size(); ++k) {
+                    if (goNoun(result[k].text)) { promote(k); return; }
+                }
+            }
+        }
+
+        // ---- round 2 (second 10,000-sentence run, new sentence patterns) ----
+        auto startsWith = [](const std::wstring& s, std::wstring_view p) {
+            return s.size() >= p.size() && std::wstring_view(s).substr(0, p.size()) == p;
+        };
+        // Noun before the last particle of the previous context (the particle itself excluded).
+        const std::wstring prevNoun = prevContext.size() >= 2 ? prevContext.substr(0, prevContext.size() - 1) : std::wstring();
+        auto prevIsPerson = [&]() {
+            static constexpr std::wstring_view kPerson[] = {
+                L"生", L"長", L"輩", L"人", L"親", L"母", L"父", L"兄", L"姉", L"弟", L"妹", L"君", L"様", L"者", L"司",
+                L"僚", L"下", L"達", L"さん", L"ちゃん", L"くん", L"氏", L"彼", L"女", L"男", L"子", L"夫", L"妻",
+                L"祖", L"孫", L"娘", L"息", L"員", L"客", L"師", L"友", L"族", L"ども", L"いとこ", L"メイト", L"リーダー",
+                L"叔父", L"叔母", L"おじ", L"おば", L"みんな", L"皆"};
+            for (auto t : kPerson) if (endsWith(prevNoun, t)) return true;
+            return false;
+        };
+        // G7. Person + に + あう-forms is 会う (同僚に合わなきゃ / 医者にあわなきゃ -> 会わなきゃ).
+        if (prevLast == L'に' && !prevNoun.empty() && reading.size() >= 2 && reading[0] == L'あ' &&
+            std::wstring_view(L"っいわおえう").find(reading[1]) != std::wstring_view::npos && prevIsPerson()) {
+            static constexpr std::wstring_view kAu[] = {
+                L"あった", L"あって", L"あう", L"あいたい", L"あいま", L"あおう", L"あわな", L"あえ", L"あいに", L"あったら", L"あわせ"};
+            bool verbForm = false;
+            for (auto a : kAu) if (startsWith(reading, a)) { verbForm = a != L"あわせ"; break; }
+            const std::wstring& eff = (hint && !hint->empty()) ? *hint : top.text;
+            if (verbForm && (eff.empty() || eff[0] != L'会')) {
+                promoteOrInsert(L"会" + reading.substr(1), L"文脈");
+                return;
+            }
+        }
+        // G8. Sentence-initial ついたら / ついた is arrival (着いたら連絡して).
+        if (prevContext.empty() && (startsWith(reading, L"ついたら") || reading == L"ついた" || reading == L"ついたよ")) {
+            promoteOrInsert(L"着" + reading.substr(1), L"文脈");
+            return;
+        }
+        // G9. "<goods>の" + colour is the colour (時計の城が / カーテンの白 / 自転車の垢が).
+        if (prevLast == L'の' && !prevNoun.empty()) {
+            static constexpr std::pair<std::wstring_view, std::wstring_view> kColor[] = {
+                {L"しろ", L"白"}, {L"くろ", L"黒"}, {L"あか", L"赤"}, {L"あお", L"青"}, {L"ちゃいろ", L"茶色"},
+                {L"はいいろ", L"灰色"}, {L"きいろ", L"黄色"}, {L"みどり", L"緑"}, {L"むらさき", L"紫"}};
+            static constexpr std::wstring_view kRest[] = {L"", L"が", L"は", L"も", L"に", L"を", L"って", L"で", L"にした", L"がいい"};
+            wchar_t pn = prevNoun.back();
+            bool goods = (pn >= 0x30A1 && pn <= 0x30FA) || pn == L'ー';
+            static constexpr std::wstring_view kGoods[] = {
+                L"時計", L"服", L"靴", L"帽子", L"車", L"椅子", L"机", L"傘", L"財布", L"鞄", L"靴下", L"眼鏡", L"本棚",
+                L"布団", L"洗濯機", L"冷蔵庫", L"掃除機", L"炊飯器", L"電子レンジ", L"自転車", L"上着", L"手袋", L"水筒"};
+            for (auto gd : kGoods) if (endsWith(prevNoun, gd)) { goods = true; break; }
+            if (goods) {
+                for (const auto& c : kColor) {
+                    if (!startsWith(reading, c.first)) continue;
+                    std::wstring rest = reading.substr(c.first.size());
+                    bool ok = false;
+                    for (auto r : kRest) if (rest == r) { ok = true; break; }
+                    if (ok) { promoteOrInsert(std::wstring(c.second) + rest, L"文脈"); return; }
+                }
+            }
+        }
+        // G10. "Xの" + けん(+particle) in mail is 件 (見積もりの県の内容 -> 見積もりの件の内容).
+        if (prevLast == L'の' && prevNoun.size() >= 2 && startsWith(reading, L"けん")) {
+            std::wstring rest = reading.substr(2);
+            if (rest.empty() || rest == L"の" || rest == L"は" || rest == L"を" || rest == L"で" || rest == L"について" ||
+                rest == L"につきまして" || rest == L"に" || rest == L"です") {
+                const std::wstring& eff = (hint && !hint->empty()) ? *hint : top.text;
+                if (startsWith(eff, L"県")) { // (券, 剣, 圏 are left alone)
+                    promoteOrInsert(L"件" + rest, L"文脈");
+                    return;
+                }
+            }
+        }
+        // G11. A match / tournament + は/、 + かった is 勝った, not 買った (大会は買った).
+        if ((prevLast == L'は' || prevLast == L'、' || prevLast == L'に' || prevLast == L'で') &&
+            (prevContext.find(L"試合") != std::wstring::npos || prevContext.find(L"大会") != std::wstring::npos ||
+             prevContext.find(L"勝負") != std::wstring::npos || prevContext.find(L"決勝") != std::wstring::npos) &&
+            (startsWith(reading, L"かった") || startsWith(reading, L"かちま") || startsWith(reading, L"かてた") ||
+             startsWith(reading, L"かてな") || reading == L"かち" || reading == L"かちたい")) {
+            promoteOrInsert(L"勝" + reading.substr(1), L"文脈");
+            return;
+        }
+        // G14. Rare words MS-IME's whole-sentence conversion prefers over the everyday spelling of the same reading
+        //      (イヤホンを好感して, 後輩 -> 交配, 週報 -> 州法, 丈夫そう -> 上部層). Only the word start is swapped.
+        {
+            static constexpr std::pair<std::wstring_view, std::wstring_view> kRare[] = {
+                {L"好感し", L"交換し"}, {L"好感す", L"交換す"}, {L"交配に", L"後輩に"}, {L"交配と", L"後輩と"},
+                {L"交配の", L"後輩の"}, {L"交配が", L"後輩が"}, {L"州法", L"週報"}, {L"鋏", L"はさみ"},
+                {L"調理機", L"調理器"}, {L"本だな", L"本棚"}, {L"上部層", L"丈夫そう"}, {L"康壮", L"安そう"},
+                {L"長先", L"長崎"}, {L"敗者に行", L"歯医者に行"}};
+            const std::wstring& eff = (hint && !hint->empty()) ? *hint : top.text;
+            for (const auto& p : kRare) {
+                if (startsWith(eff, p.first)) {
+                    promoteOrInsert(std::wstring(p.second) + eff.substr(p.first.size()), L"文脈");
+                    return;
+                }
+            }
+        }
+        // G15. "<noun>は/が くらい" at the end of a sentence is 暗い (区役所はくらい / 台湾のほうがくらいよ), never
+        //      the particle くらい (which follows a quantity, not は/が).
+        if ((prevLast == L'は' || prevLast == L'が') && prevNoun.size() >= 1 &&
+            (reading == L"くらい" || reading == L"くらいよ" || reading == L"くらいね" || reading == L"くらいです" ||
+             reading == L"くらいな" || startsWith(reading, L"くらかった") || reading == L"くらくて" || reading == L"くらそう")) {
+            promoteOrInsert(L"暗" + reading.substr(2), L"文脈");
+            return;
+        }
+        // G13. Non-ambiguous trending word + one particle keeps the trending spelling (いいねを -> 言い値を).
+        // (Not right after を: a verb follows there — 洗濯物をたたんで is not 他担で. round 3)
+        if (reading.size() >= 4 && prevLast != L'を' &&
+            std::wstring_view(L"をがはもにで").find(reading.back()) != std::wstring_view::npos) {
+            std::wstring_view key(reading.data(), reading.size() - 1);
+            if (const auto* te = AddyTrending::Find(key)) {
+                // v1.2.7 (homo127 bit 512): an ordinary Kanji word in that dictionary (強化, 回線) gives way to the
+                // collocation table when the word before it names another spelling (正式な|教科に, ガスの|開栓を).
+                bool collocSays = false;
+                if ((Tune(L"homo127", 8191 & ~128) & 512) && statTuning.useCollocations && _mappedStat.IsOpen() && !prevContext.empty()) {
+                    bool kanjiWord = true;
+                    for (const wchar_t* p = te->primary; *p && kanjiWord; ++p) kanjiWord = isKanji(*p);
+                    std::wstring w;
+                    collocSays = kanjiWord && CollocationTable::Get().DecideSecond(prevContext, reading, w) &&
+                                 w != std::wstring(te->primary) + reading.back() && w.size() == std::wcslen(te->primary) + 1 &&
+                                 w.back() == reading.back();
+                }
+                if (!te->ambiguous && te->primary && te->primary[0] && !collocSays) {
+                    std::wstring want = std::wstring(te->primary) + reading.back();
+                    size_t k = findText(want);
+                    if (k < result.size()) promote(k);
+                    else result.insert(result.begin(), CandidateItem{ want, L"流行・ネット", false, false, false, false });
+                    return;
+                }
+            }
+        }
+        // G12. Body part + が + はれ… is swelling (足が晴れて -> 腫れて).
+        if (prevLast == L'が' && startsWith(reading, L"はれ") && !prevNoun.empty()) {
+            static constexpr std::wstring_view kBody[] = {
+                L"足", L"顔", L"目", L"喉", L"のど", L"指", L"手", L"膝", L"首", L"腕", L"腹", L"お腹", L"おなか", L"歯茎",
+                L"耳", L"肩", L"腰", L"背中", L"胸", L"頬", L"唇", L"まぶた", L"足首", L"手首", L"歯", L"鼻"};
+            bool body = false;
+            for (auto b : kBody) if (endsWith(prevNoun, b)) { body = true; break; }
+            if (body) { promoteOrInsert(L"腫" + reading.substr(1), L"文脈"); return; }
+        }
+
+        // ---- round 3 (third 10,000-sentence run: diary, cooking, directions, phone, apologies, times) ----
+        {
+            const std::wstring& eff = (hint && !hint->empty()) ? *hint : top.text;
+            // Reading of the clause after this one in the current Space conversion (empty when unknown / last).
+            std::wstring nextClause;
+            bool hasNext = false;
+            if (!_clauseList.empty() && hintsLive) {
+                for (size_t k = 0; k < _clauseList.size(); ++k) {
+                    if (_clauseList[k] != reading) continue;
+                    if (k + 1 < _clauseList.size()) { nextClause = _clauseList[k + 1]; hasNext = true; }
+                    break;
+                }
+            }
+            auto nextStarts = [&](std::initializer_list<std::wstring_view> ps) {
+                for (auto p : ps) if (startsWith(nextClause, p)) return true;
+                return false;
+            };
+            auto prevHas = [&](std::initializer_list<std::wstring_view> ws) {
+                for (auto w : ws) if (prevContext.find(w) != std::wstring::npos) return true;
+                return false;
+            };
+            auto isHira = [](const std::wstring& t) {
+                if (t.empty()) return false;
+                for (wchar_t c : t) if (!(c >= 0x3041 && c <= 0x3096) && c != L'ー') return false;
+                return true;
+            };
+            auto restIn = [](const std::wstring& rest, std::initializer_list<std::wstring_view> ok) {
+                for (auto o : ok) if (rest == o) return true;
+                return false;
+            };
+            // G16. Sentence-initial よる before more clauses is the time of day (よる日記を書いた -> 夜).
+            if (prevContext.empty() && hasNext && (reading == L"よる" || reading == L"よるは" || reading == L"よるに" ||
+                                                   reading == L"よるも" || reading == L"よるの")) {
+                promoteOrInsert(L"夜" + reading.substr(2), L"文脈");
+                return;
+            }
+            // G17. Directions: 交番 / 角 (not 鋼板・降板 / 過度) after "N つ目の / 最初の / 次の" or before a turn.
+            {
+                bool dirCtx = endsWith(prevContext, L"目の") || endsWith(prevContext, L"最初の") || endsWith(prevContext, L"次の") ||
+                              endsWith(prevContext, L"めの") ||
+                              nextStarts({L"みぎ", L"ひだり", L"まがっ", L"まがる", L"わたっ", L"まっすぐ", L"となり", L"てまえ", L"むこう", L"すぐ", L"まえ"});
+                if (startsWith(reading, L"こうばん") && (startsWith(eff, L"鋼板") || startsWith(eff, L"降板")) &&
+                    (dirCtx || nextStarts({L"まえ", L"の"}))) {
+                    promoteOrInsert(L"交番" + reading.substr(4), L"文脈");
+                    return;
+                }
+                if (startsWith(reading, L"かど") && startsWith(eff, L"過度") &&
+                    (reading == L"かどを" || ((reading == L"かどの" || reading == L"かどに") && dirCtx))) {
+                    promoteOrInsert(L"角" + reading.substr(2), L"文脈");
+                    return;
+                }
+            }
+            // G18. Cooking: さらに before 盛り付け is 皿に; 痛め/似/上げ after a heat / oil / ingredient context.
+            if (reading == L"さらに" && nextStarts({L"もりつけ", L"もる", L"もって", L"もり", L"のせ", L"うつ", L"とりわけ"})) {
+                promoteOrInsert(L"皿に", L"文脈");
+                return;
+            }
+            {
+                bool cook = prevHas({L"火で", L"油", L"あぶら", L"鍋", L"フライパン", L"先に", L"卵", L"肉", L"野菜", L"ねぎ", L"ネギ",
+                                     L"なす", L"茄子", L"にんじん", L"人参", L"キャベツ", L"豆腐", L"きのこ", L"キノコ", L"ピーマン",
+                                     L"じゃがいも", L"大根", L"魚", L"玉ねぎ"});
+                if (cook && startsWith(reading, L"いため") && startsWith(eff, L"痛め")) {
+                    promoteOrInsert(L"炒め" + reading.substr(3), L"文脈"); return;
+                }
+                if (cook && endsWith(prevContext, L"で") && (startsWith(reading, L"にま") || startsWith(reading, L"にて") ||
+                                                              reading == L"にる" || startsWith(reading, L"にこみ")) &&
+                    !startsWith(eff, L"煮")) {
+                    promoteOrInsert(L"煮" + reading.substr(1), L"文脈"); return;
+                }
+                if ((endsWith(prevContext, L"油で") || endsWith(prevContext, L"あぶらで")) && startsWith(reading, L"あげ") &&
+                    !startsWith(eff, L"揚")) {
+                    promoteOrInsert(L"揚" + reading.substr(1), L"文脈"); return;
+                }
+                if (startsWith(reading, L"あぶら") && isHira(eff) &&
+                    restIn(reading.substr(3), {L"で", L"を", L"に", L"が", L"は", L"も"})) {
+                    promoteOrInsert(L"油" + reading.substr(3), L"文脈"); return;
+                }
+            }
+            // G19. Verb after を is never the fandom noun 他担 (洗濯物をたたんで -> 他担で).
+            if (prevLast == L'を' && startsWith(eff, L"他担") && startsWith(reading, L"たたん")) {
+                promoteOrInsert(reading, L"文脈");
+                return;
+            }
+            // G20. Alarm / phone + が + なら… is ringing (目覚ましが奈良なかった -> 鳴らなかった).
+            if (prevLast == L'が' && (endsWith(prevNoun, L"目覚まし") || endsWith(prevNoun, L"めざまし") || endsWith(prevNoun, L"アラーム") ||
+                                      endsWith(prevNoun, L"電話") || endsWith(prevNoun, L"ベル") || endsWith(prevNoun, L"チャイム") ||
+                                      endsWith(prevNoun, L"スマホ") || endsWith(prevNoun, L"携帯")) &&
+                (startsWith(reading, L"なら") || startsWith(reading, L"なっ") || startsWith(reading, L"なり") || startsWith(reading, L"なる"))) {
+                promoteOrInsert(L"鳴" + reading.substr(1), L"文脈");
+                return;
+            }
+            if (startsWith(reading, L"めざまし") && isHira(eff)) {
+                promoteOrInsert(L"目覚まし" + reading.substr(4), L"文脈");
+                return;
+            }
+            // G21. かみを + 切る/伸ばす/染める/洗う is hair (上を切った -> 髪を切った).
+            if ((reading == L"かみを" || reading == L"かみは" || reading == L"かみも") &&
+                nextStarts({L"きっ", L"きる", L"きり", L"きら", L"のば", L"そめ", L"あらっ", L"あらう", L"かわかし", L"とかし", L"むすん"})) {
+                promoteOrInsert(L"髪" + reading.substr(2), L"文脈");
+                return;
+            }
+            // G22. じむ + に/で/へ before going / attending is the gym (事務に行った -> ジムに行った).
+            if ((reading == L"じむに" || reading == L"じむで" || reading == L"じむへ") && startsWith(eff, L"事務") &&
+                nextStarts({L"いっ", L"いく", L"いき", L"いこ", L"かよ", L"よっ", L"よる"})) {
+                promoteOrInsert(L"ジム" + reading.substr(2), L"文脈");
+                return;
+            }
+            // G23. ふろ + particle left in Hiragana is 風呂 (、ふろに入った).
+            if (startsWith(reading, L"ふろ") && isHira(eff) && restIn(reading.substr(2), {L"に", L"を", L"は", L"が", L"も", L"で", L"から"})) {
+                promoteOrInsert(L"風呂" + reading.substr(2), L"文脈");
+                return;
+            }
+            // G24. Sentence-initial せんぽう (addressing / talking about the other company) is 先方, not 戦法.
+            if (prevContext.empty() && startsWith(reading, L"せんぽう") && startsWith(eff, L"戦法") &&
+                restIn(reading.substr(4), {L"", L"に", L"は", L"から", L"の", L"、"})) {
+                promoteOrInsert(L"先方" + reading.substr(4), L"文脈");
+                return;
+            }
+            // G25. Sentence-initial surname + は/に/と in Katakana (スズキは会議中です) is the family name.
+            if (startsWith(eff, L"スズキ") && startsWith(reading, L"すずき") &&
+                restIn(reading.substr(3), {L"は", L"に", L"と", L"が", L"さん", L"から"})) {
+                promoteOrInsert(L"鈴木" + reading.substr(3), L"文脈");
+                return;
+            }
+            // G26. Humble ております: て/で + おります is never 降ります / 下ります.
+            if ((prevLast == L'て' || prevLast == L'で') &&
+                (startsWith(reading, L"おりま") || reading == L"おり" || reading == L"おります") &&
+                (startsWith(eff, L"降") || startsWith(eff, L"下") || startsWith(eff, L"折") || startsWith(eff, L"織"))) {
+                promoteOrInsert(reading, L"文脈");
+                return;
+            }
+            // G27. Clock times: <number>じ(はん) + に/から/まで/ごろ is 〇時 (くじに -> 久慈に, さんじに -> 惨事に).
+            {
+                static constexpr std::pair<std::wstring_view, std::wstring_view> kNum[] = {
+                    {L"じゅういち", L"十一"}, {L"じゅうに", L"十二"}, {L"じゅう", L"十"}, {L"いち", L"一"}, {L"さん", L"三"},
+                    {L"よ", L"四"}, {L"ご", L"五"}, {L"ろく", L"六"}, {L"しち", L"七"}, {L"はち", L"八"}, {L"く", L"九"}, {L"に", L"二"}};
+                for (const auto& n : kNum) {
+                    if (!startsWith(reading, n.first) || reading.size() <= n.first.size() || reading[n.first.size()] != L'じ') continue;
+                    std::wstring rest = reading.substr(n.first.size() + 1);
+                    bool half = startsWith(rest, L"はん");
+                    if (half) rest = rest.substr(2);
+                    if (!restIn(rest, {L"に", L"から", L"まで", L"までに", L"ごろ", L"ごろに", L"すぎ", L"すぎに", L"まえ", L"です", L"ちょうど"}) &&
+                        !(half && rest.empty())) break;
+                    // 惨事になる / 虹にかかる / 誤字に注意: only when nothing after it reads like a predicate of the noun.
+                    if (nextStarts({L"なる", L"なっ", L"なり", L"なら", L"ちゅうい", L"かか", L"きづ"}) && !half) break;
+                    bool timeCtx = prevContext.empty() || prevLast == L'は' || prevLast == L'、' || prevLast == L'の' ||
+                                   prevLast == L'も' || prevHas({L"日", L"週", L"朝", L"夜", L"午後", L"午前", L"今度"});
+                    if (!timeCtx) break;
+                    std::wstring want = std::wstring(n.second) + L"時" + (half ? L"半" : L"") + rest;
+                    if (eff != want && eff.find(L"時") == std::wstring::npos) {
+                        promoteOrInsert(want, L"文脈");
+                        return;
+                    }
+                    break;
+                }
+            }
+            // G28. "<time>ごろ / までに" + つき… is arrival (三時ごろつきます -> 着きます).
+            if ((endsWith(prevContext, L"ごろ") || endsWith(prevContext, L"頃") || endsWith(prevContext, L"までに")) &&
+                (prevContext.find(L"時") != std::wstring::npos || prevContext.find(L"日") != std::wstring::npos ||
+                 prevContext == L"ごろ" || prevContext == L"頃") &&
+                (startsWith(reading, L"つきま") || reading == L"つく" || startsWith(reading, L"ついた")) &&
+                !startsWith(eff, L"着")) {
+                promoteOrInsert(L"着" + reading.substr(1), L"文脈");
+                return;
+            }
+            if (startsWith(reading, L"ごろつき") && (endsWith(prevContext, L"時") || endsWith(prevContext, L"半"))) {
+                promoteOrInsert(L"ごろ着" + reading.substr(3), L"文脈");
+                return;
+            }
+            // G27b. ごにん + で/です… is a head count (誤認ですが -> 五人ですが).
+            if (startsWith(reading, L"ごにん") && startsWith(eff, L"誤認") &&
+                restIn(reading.substr(3), {L"で", L"です", L"ですが", L"ぶん", L"ぶんの", L"まで", L"でいきます", L"でよやく"})) {
+                promoteOrInsert(L"五人" + reading.substr(3), L"文脈");
+                return;
+            }
+            // G29. Rare MS-IME picks in this corpus' everyday sentences.
+            {
+                static constexpr std::pair<std::wstring_view, std::wstring_view> kRare3[] = {
+                    {L"昼根下", L"昼寝した"}, {L"昼ねし", L"昼寝し"}, {L"昼ね", L"昼寝"}, {L"洗濯ものを", L"洗濯物を"},
+                    {L"従妹", L"いとこ"}, {L"従姉", L"いとこ"}, {L"従弟", L"いとこ"}, {L"従兄", L"いとこ"}};
+                for (const auto& p : kRare3) {
+                    if (startsWith(eff, p.first)) {
+                        promoteOrInsert(std::wstring(p.second) + eff.substr(p.first.size()), L"文脈");
+                        return;
+                    }
+                }
+            }
+
+            // ---- round 4 (v1.2.1): collocations a word-frequency model cannot see (the statistical engine picks the
+            //      more frequent homophone: 雪が振って, 写真を取った, 葉を磨いた, 駅まで来るまで, 手前に経っています) ----
+            auto oneOf = [](std::wstring_view set, wchar_t c) { return set.find(c) != std::wstring_view::npos; };
+            // prevContext is the previous clause only. To let a collocation reach over one short adverb clause
+            // (写真を|たくさん|撮った), prepend the clause before it, as the sentence hint rendered it.
+            std::wstring widePrev = prevContext;
+            if (!_clauseList.empty() && hintsLive && !prevContext.empty()) {
+                for (size_t k = 0; k < _clauseList.size(); ++k) {
+                    if (_clauseList[k] != reading) continue;
+                    // v1.2.7 (homo127 bit 64): ... or over a quantity of any length (駐車場を|一台分|あけて), which the
+                    // sentence conversion wrote with a numeral.
+                    bool quantity = false;
+                    if (k >= 2 && _clauseList[k - 1].size() > 4 && (Tune(L"homo127", 383) & 64)) {
+                        for (const auto& h : _clauseHints) {
+                            if (h.first != _clauseList[k - 1]) continue;
+                            quantity = !h.second.empty() && h.second.size() <= 8 &&
+                                std::wstring_view(L"一二三四五六七八九十百千数何半0123456789").find(h.second[0]) != std::wstring_view::npos &&
+                                std::wstring_view(L"をがはもにでのとへ、").find(h.second.back()) == std::wstring_view::npos;
+                            break;
+                        }
+                    }
+                    if (k >= 2 && (_clauseList[k - 1].size() <= 4 || quantity)) {
+                        for (const auto& h : _clauseHints) {
+                            if (h.first == _clauseList[k - 2]) { widePrev = h.second + prevContext; break; }
+                        }
+                    }
+                    break;
+                }
+            }
+            // Is `word` within `maxGap` characters of the end of the text converted so far?
+            auto prevNear = [&](std::wstring_view word, size_t maxGap) {
+                size_t pos = widePrev.rfind(word);
+                return pos != std::wstring::npos && widePrev.size() - (pos + word.size()) <= maxGap;
+            };
+            // G30. Weather: 雪 / 雨 + が/は/も + ふる-forms is 降る.
+            if ((prevLast == L'が' || prevLast == L'は' || prevLast == L'も') &&
+                (endsWith(prevNoun, L"雪") || endsWith(prevNoun, L"雨") || endsWith(prevNoun, L"雹") || endsWith(prevNoun, L"あられ")) &&
+                reading.size() >= 2 && reading[0] == L'ふ' && oneOf(L"るっりられ", reading[1]) && !startsWith(eff, L"降")) {
+                promoteOrInsert(L"降" + reading.substr(1), L"文脈");
+                return;
+            }
+            // G31. 写真 / 動画 + を (+ たくさん) + とる-forms is 撮る.
+            if ((prevNear(L"写真を", 5) || prevNear(L"動画を", 5) || prevNear(L"ビデオを", 5) || prevNear(L"写メを", 5)) &&
+                reading.size() >= 2 && reading[0] == L'と' && oneOf(L"るっりられろ", reading[1]) && !startsWith(eff, L"撮")) {
+                promoteOrInsert(L"撮" + reading.substr(1), L"文脈");
+                return;
+            }
+            // G32. Catching a cold: かぜを before ひく-forms is 風邪を (the verb keeps whatever spelling it had:
+            //      風邪を引いた and 風邪をひいた are both in use, and v1.2.0's tests expect the former).
+            if (reading == L"かぜを" && nextStarts({L"ひい", L"ひき", L"ひく", L"ひか", L"ひけ", L"こじらせ"}) && !startsWith(eff, L"風邪")) {
+                promoteOrInsert(L"風邪を", L"文脈");
+                return;
+            }
+            // G33. Brushing teeth: は + を before みが… is 歯を (葉を磨いた / 朝はを磨き / 今朝母を磨いた).
+            if (nextStarts({L"みが"}) && endsWith(reading, L"はを") && eff.find(L'歯') == std::wstring::npos) {
+                if (reading == L"はを") { promoteOrInsert(L"歯を", L"文脈"); return; }
+                if (endsWith(reading, L"ははを") && endsWith(eff, L"母を")) {
+                    promoteOrInsert(eff.substr(0, eff.size() - 2) + L"は歯を", L"文脈");
+                    return;
+                }
+                if (endsWith(eff, L"はを") || endsWith(eff, L"葉を")) {
+                    promoteOrInsert(eff.substr(0, eff.size() - 2) + L"歯を", L"文脈");
+                    return;
+                }
+                static constexpr std::pair<std::wstring_view, std::wstring_view> kWhen[] = {
+                    {L"よる", L"夜"}, {L"あさ", L"朝"}, {L"ひる", L"昼"}, {L"ばん", L"晩"}, {L"けさ", L"今朝"}, {L"こんや", L"今夜"},
+                    {L"まいあさ", L"毎朝"}, {L"まいばん", L"毎晩"}};
+                for (const auto& w : kWhen) {
+                    if (reading.size() == w.first.size() + 2 && startsWith(reading, w.first)) {
+                        promoteOrInsert(std::wstring(w.second) + L"歯を", L"文脈");
+                        return;
+                    }
+                }
+            }
+            // G34. Standing somewhere: <place>に + たって(い)… is 立って, not 経って (手前に経っています).
+            if (prevLast == L'に' && startsWith(eff, L"経") &&
+                (reading == L"たって" || startsWith(reading, L"たってい") || startsWith(reading, L"たってる") || startsWith(reading, L"たってま"))) {
+                promoteOrInsert(L"立" + reading.substr(1), L"文脈");
+                return;
+            }
+            // G35. By car: "<place>まで くるまで…" / くるまで before going or a duration is 車で (駅まで来るまで行けますか).
+            if (startsWith(reading, L"くるまで") && startsWith(eff, L"来るまで") && prevLast != L'が') {
+                std::wstring rest = reading.substr(4);
+                bool goes = rest.size() >= 2 && rest[0] == L'い' && oneOf(L"けきくっこ", rest[1]);
+                // v1.2.3: also after から (ここから|くるまで|2時間かかる) and before a duration.
+                if (goes || endsWith(prevContext, L"まで") || (rest.empty() && endsWith(prevContext, L"から")) ||
+                    (rest.empty() && nextStarts({L"いけ", L"いき", L"いく", L"いっ", L"いこ", L"どのくらい", L"どれくらい", L"なんぷん",
+                                                 L"かかり", L"かかる", L"でかけ", L"かよ", L"いちじかん", L"にじかん", L"さんじかん",
+                                                 L"よじかん", L"ごじかん", L"すうじかん", L"なんじかん", L"はんにち", L"じゅっぷん",
+                                                 L"じっぷん", L"じゅうごふん", L"にじゅっぷん", L"さんじゅっぷん", L"よんじゅっぷん",
+                                                 L"ごふん", L"すうふん", L"やく"}))) {
+                    if (goes) rest = L"行" + rest.substr(1);
+                    promoteOrInsert(L"車で" + rest, L"文脈");
+                    return;
+                }
+            }
+            // G36. A family name before と申します, or after a department on the phone (営業部の山だと申します /
+            //      経理部の砂糖です): the most frequent surname the model knows for that reading.
+            if (_mappedStat.IsOpen() && reading.size() >= 3) {
+                std::wstring name, tail;
+                if (endsWith(reading, L"と") && nextStarts({L"もうし"})) {
+                    name = reading.substr(0, reading.size() - 1); tail = L"と";
+                } else if (endsWith(prevContext, L"部の") || endsWith(prevContext, L"課の")) {
+                    static constexpr std::wstring_view kTails[] = {L"です", L"でございます", L"に", L"は", L"が", L"を"};
+                    for (auto t : kTails) {
+                        if (reading.size() > t.size() + 1 && endsWith(reading, t)) {
+                            bool last = !hasNext;
+                            bool phone = nextStarts({L"かわり", L"おつなぎ", L"つなぎ", L"かいぎちゅう", L"がいしゅつ", L"せきを", L"ふざい",
+                                                     L"でんわ", L"やすみ", L"おやすみ", L"もどり"});
+                            if ((t == L"です" || t == L"でございます") ? last : phone) {
+                                name = reading.substr(0, reading.size() - t.size()); tail = std::wstring(t);
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (name.size() >= 2) {
+                    uint32_t cnt = 0;
+                    const AddyStatToken* toks = _mappedStat.Lookup(name, cnt);
+                    const AddyStatToken* bestTok = nullptr;
+                    for (uint32_t k = 0; k < cnt; ++k) {
+                        if (toks[k].lid == 1923 && toks[k].cost <= 5200 && (!bestTok || toks[k].cost < bestTok->cost)) bestTok = &toks[k];
+                    }
+                    if (bestTok) {
+                        std::wstring want(_mappedStat.Surface(*bestTok));
+                        if (!want.empty() && !startsWith(eff, want)) {
+                            promoteOrInsert(want + tail, L"文脈");
+                            return;
+                        }
+                    }
+                }
+            }
+            // G37. 上野 the place before まで/に/で/へ/から/の (上のまでは地下鉄で -> 上野までは).
+            if (startsWith(reading, L"うえの") && startsWith(eff, L"上の") && prevLast != L'の' &&
+                restIn(reading.substr(3), {L"まで", L"までは", L"までの", L"に", L"には", L"で", L"では", L"へ", L"から", L"の",
+                                           L"えき", L"えきで", L"えきに", L"えきまで"})) {
+                promoteOrInsert(L"上野" + reading.substr(3), L"文脈");
+                return;
+            }
+            // G38. Running into someone: <person>に偶然 + あう-forms is 会う (母に偶然あった).
+            if ((endsWith(widePrev, L"に偶然") || endsWith(widePrev, L"にばったり")) && reading.size() >= 2 && reading[0] == L'あ' &&
+                oneOf(L"っいうえわお", reading[1]) && (isHira(eff) || eff[0] == L'合' || eff[0] == L'有')) {
+                promoteOrInsert(L"会" + reading.substr(1), L"文脈");
+                return;
+            }
+            // G39. A device / load + (が/は) + おもい… is 重い, not 思い (スマホ思いみたい).
+            if (startsWith(eff, L"思") && prevLast != L'の' && prevLast != 0 &&
+                (prevNounEnd || ((prevLast == L'が' || prevLast == L'は' || prevLast == L'も') && !prevIsPerson())) &&
+                (restIn(reading, {L"おもい", L"おもいな", L"おもいね", L"おもいよ", L"おもいみたい", L"おもいです", L"おもいんだけど",
+                                  L"おもいけど", L"おもくて", L"おもかった", L"おもすぎ", L"おもすぎる", L"おもくなった"}))) {
+                promoteOrInsert(L"重" + reading.substr(2), L"文脈");
+                return;
+            }
+            // G40. もとに + もどす is 元に戻す (データを下に戻した).
+            if (reading == L"もとに" && nextStarts({L"もど"}) && eff != L"元に") {
+                promoteOrInsert(L"元に", L"文脈");
+                return;
+            }
+            // G42 (v1.2.3). ねた at the end of a sentence after an adverb / a て-form / a particle is 寝た, not the noun ネタ
+            //      (赤ちゃんがやっとネタ, 雨音を聞きながらネタ). ネタ stays after の / な / a noun-modifying form (寿司のネタ).
+            if (startsWith(reading, L"ねた") && startsWith(eff, L"ネタ") && !hasNext && prevLast != 0 &&
+                oneOf(L"とらにくてでもがっ", prevLast) &&
+                restIn(reading.substr(2), {L"", L"よ", L"ね", L"よね", L"の", L"わ", L"かな", L"けど", L"から", L"ので", L"みたい", L"らしい"})) {
+                promoteOrInsert(L"寝た" + reading.substr(2), L"文脈");
+                return;
+            }
+            // ---- round 5 (v1.2.4): 2,400 new everyday sentences. Function-word look-alikes the word-frequency
+            //      model gets wrong whatever the nouns are (お茶化水, 連休中二, 手元において, 本屋によって). ----
+            if (_mappedStat.IsOpen() && Tune(L"g124", 1) != 0) {
+                // The readings of the whole sentence (for "does the sentence talk about …" tests).
+                std::wstring sentence;
+                if (hintsLive) for (const auto& c : _clauseList) sentence += c;
+                auto sentenceHas = [&](std::initializer_list<std::wstring_view> ws) {
+                    for (auto w : ws) if (sentence.find(w) != std::wstring::npos) return true;
+                    return false;
+                };
+                // The text before this clause ends with <place> + に / にも / には (the particle clause may stand alone:
+                // リビング|に|おいたら). `strict` = only words that are places by themselves (本屋, 郵便局, 実家).
+                auto placeBeforeNi = [&](std::wstring_view s, bool needNi) {
+                    if (needNi) {
+                        if (s.size() >= 2 && (s.back() == L'は' || s.back() == L'も') && s[s.size() - 2] == L'に') s.remove_suffix(2);
+                        else if (!s.empty() && s.back() == L'に') s.remove_suffix(1);
+                        else return false;
+                    }
+                    static constexpr std::wstring_view kPlace[] = {
+                        L"屋", L"店", L"局", L"館", L"院", L"駅", L"湯", L"朝市", L"実家", L"家", L"宅", L"会社", L"学校", L"園",
+                        L"寺", L"神社", L"役所", L"銀行", L"スーパー", L"コンビニ", L"カフェ", L"モール", L"デパート", L"ストア",
+                        L"ショップ", L"センター", L"ポスト", L"温泉", L"空港", L"ホテル", L"港", L"宿", L"目的地", L"現地",
+                        L"会場", L"頂上", L"山頂", L"売り場", L"市場", L"薬局", L"交番", L"図書館", L"パーキング", L"エリア"};
+                    for (auto p : kPlace) if (s.size() >= p.size() && s.substr(s.size() - p.size()) == p) return true;
+                    return false;
+                };
+                // G43. A lone か between two nouns is the particle (お茶か水, 企画かマーケティング), not the suffix 化.
+                if (reading == L"か" && eff == L"化" && hasNext && prevNounEnd &&
+                    !nextStarts({L"し", L"す", L"さ", L"でき", L"を", L"が", L"に", L"の", L"も", L"は", L"へ", L"と", L"で", L"、"})) {
+                    promoteOrInsert(L"か", L"文脈");
+                    return;
+                }
+                // G44. <period>ちゅうに is 中に (連休中に, 十一月中に, お休み中に), not 中二 = the school year.
+                //      (中二 is a trending word, so the sentence hint alone does not replace it.)
+                if (endsWith(reading, L"ちゅうに") && (endsWith(eff, L"中二") || endsWith(top.text, L"中二")) &&
+                    (reading.size() > 4 || (prevLast != 0 && !oneOf(L"はがのもとでに、", prevLast)))) {
+                    const std::wstring& b = endsWith(eff, L"中二") ? eff : top.text;
+                    promoteOrInsert(b.substr(0, b.size() - 1) + L"に", L"文脈");
+                    return;
+                }
+                // G45. <thing>が + あわない / あいません is 合う (在庫が会わない, 金額が会いません).
+                bool thingGa = prevLast == L'が' && !prevIsPerson();
+                if (!thingGa && hintsLive && restIn(prevContext, {L"どうしても", L"なかなか", L"全然", L"ぜんぜん", L"まったく", L"全く",
+                                                                 L"うまく", L"少し", L"ちょっと", L"微妙に"})) {
+                    // 答えが|どうしても|あわない: the が phrase stands one adverb before
+                    for (size_t k = 2; k < _clauseList.size(); ++k) {
+                        if (_clauseList[k] != reading) continue;
+                        const std::wstring& r2 = _clauseList[k - 2];
+                        thingGa = !r2.empty() && r2.back() == L'が';
+                        break;
+                    }
+                }
+                if (thingGa && startsWith(eff, L"会") &&
+                    (startsWith(reading, L"あわな") || startsWith(reading, L"あいませ"))) {
+                    promoteOrInsert(L"合" + eff.substr(1), L"文脈");
+                    return;
+                }
+                // G46. 置く left in Hiragana.
+                //  (a) を + おく-forms (湿気取りをおいたら). Not 送る / 遅れる / 起こす / 犯す, not after a て-form.
+                if (prevLast == L'を' && isHira(eff) && reading.size() >= 2 && reading[0] == L'お') {
+                    const wchar_t c1 = reading[1], c2 = reading.size() >= 3 ? reading[2] : 0;
+                    bool oku = false;
+                    if (c1 == L'い') oku = c2 != 0 && oneOf(L"たてとち", c2);
+                    else if (c1 == L'く') oku = c2 == 0 || !oneOf(L"るれらりっろ", c2);
+                    else if (c1 == L'き') oku = c2 == 0 || oneOf(L"まに、", c2) || startsWith(reading, L"おきたい") || startsWith(reading, L"おきなが");
+                    else if (c1 == L'か') oku = c2 != 0 && oneOf(L"なれず", c2);
+                    else if (c1 == L'け') oku = c2 == 0 || oneOf(L"るばなま", c2);
+                    if (oku) {
+                        promoteOrInsert(L"置" + reading.substr(1), L"文脈");
+                        return;
+                    }
+                }
+                //  (b) に + おいた / おいて + auxiliary (リビングにおいたら, 手元においている, 一番上において|あるので):
+                //      the compound particle において is never followed by た or by ある / いる / おく / ください.
+                {
+                    auto auxAfterTe = [&](std::wstring_view x) {
+                        static constexpr std::wstring_view kAux[] = {
+                            L"ある", L"あり", L"あっ", L"いる", L"いた", L"いて", L"いま", L"いな", L"おく", L"おき", L"おい", L"おこ",
+                            L"くださ", L"ほし", L"もい", L"もよ", L"もら", L"いただ", L"から", L"くる", L"きた", L"きま", L"みる",
+                            L"みた", L"みて", L"みま", L"しま", L"あげ", L"くれ"};
+                        for (auto a : kAux) if (x.size() >= a.size() && x.substr(0, a.size()) == a) return true;
+                        return false;
+                    };
+                    auto okuTail = [&](std::wstring_view tail) { // what follows おい
+                        if (tail.empty()) return false;
+                        if (oneOf(L"たとち", tail[0])) return true;
+                        if (tail[0] != L'て') return false;
+                        tail.remove_prefix(1);
+                        if (tail.empty()) return hasNext && auxAfterTe(nextClause);
+                        return auxAfterTe(tail) || (tail == L"る" || tail == L"た" || startsWith(std::wstring(tail), L"ます") ||
+                                                    startsWith(std::wstring(tail), L"ね") || startsWith(std::wstring(tail), L"よ"));
+                    };
+                    const size_t rp = reading.rfind(L"におい");
+                    const size_t ep = eff.rfind(L"におい");
+                    if (rp != std::wstring::npos && rp > 0 && ep != std::wstring::npos && ep > 0 &&
+                        reading.size() - rp == eff.size() - ep && okuTail(std::wstring_view(reading).substr(rp + 3))) {
+                        promoteOrInsert(eff.substr(0, ep) + L"に置い" + eff.substr(ep + 3), L"文脈");
+                        return;
+                    }
+                    if (startsWith(reading, L"おい") && isHira(eff) && (endsWith(widePrev, L"に") || endsWith(widePrev, L"にも")) &&
+                        widePrev.size() >= 2 && !endsWith(widePrev, L"ように") && !endsWith(widePrev, L"ために") &&
+                        okuTail(std::wstring_view(reading).substr(2))) {
+                        promoteOrInsert(L"置" + reading.substr(1), L"文脈");
+                        return;
+                    }
+                }
+                // G47. <place>に + よって / よった / よろう is 寄る (本屋によって、雑誌を買った; 銭湯によったら), unless the
+                //      sentence says that something differs / depends (店によって値段が違う).
+                if (!sentenceHas({L"ちが", L"ことな", L"さまざま", L"それぞれ", L"まちまち", L"ばらばら", L"かわる", L"かわり", L"かわっ",
+                                  L"きまる", L"きまり", L"きまっ", L"さゆう", L"いろいろ"})) {
+                    auto afterYotte = [&]() {
+                        return !hasNext || nextStarts({L"、", L"かえ", L"いく", L"いこ", L"いっ", L"いき", L"みよ", L"みる", L"みた", L"みま",
+                                                       L"から", L"きた", L"くる", L"かっ", L"かい"});
+                    };
+                    static constexpr std::wstring_view kTails[] = {L"によって", L"によったら", L"によってから", L"によってみ"};
+                    for (auto t : kTails) {
+                        const size_t rp = reading.rfind(t);
+                        if (rp == std::wstring::npos || reading.size() - rp > t.size() + 4) continue;
+                        const size_t ep = eff.rfind(L"によっ");
+                        if (ep == std::wstring::npos || reading.size() - rp != eff.size() - ep) continue;
+                        const bool place = rp == 0 ? placeBeforeNi(prevContext, false)
+                                                   : placeBeforeNi(std::wstring_view(eff).substr(0, ep), false);
+                        if (place && (t != L"によって" || reading.size() - rp > t.size() || afterYotte())) {
+                            promoteOrInsert(eff.substr(0, ep) + L"に寄っ" + eff.substr(ep + 3), L"文脈");
+                            return;
+                        }
+                        break;
+                    }
+                    if (isHira(eff) && placeBeforeNi(widePrev, true) &&
+                        (startsWith(reading, L"よった") || startsWith(reading, L"よって") || startsWith(reading, L"よろう") ||
+                         startsWith(reading, L"よりたい") || startsWith(reading, L"よります") || reading == L"よる" ||
+                         reading == L"よるよ" || reading == L"よるね" ||
+                         (reading == L"よっ" && nextStarts({L"たら", L"た", L"て"})))) {
+                        promoteOrInsert(L"寄" + reading.substr(1), L"文脈");
+                        return;
+                    }
+                }
+                // G48. Arrival left in Hiragana: <place>について + いる-forms (目的地について|いました), 早くついた,
+                //      、ついた|とたんに.
+                {
+                    const size_t rp = reading.rfind(L"について");
+                    const size_t ep = eff.rfind(L"について");
+                    if (rp != std::wstring::npos && rp + 4 == reading.size() && ep != std::wstring::npos && ep + 4 == eff.size() &&
+                        hasNext && nextStarts({L"いま", L"いた", L"いる", L"いて", L"いな", L"から", L"しま"}) &&
+                        (rp == 0 ? placeBeforeNi(prevContext, false) : placeBeforeNi(std::wstring_view(eff).substr(0, ep), false))) {
+                        promoteOrInsert(eff.substr(0, ep) + L"に着いて", L"文脈");
+                        return;
+                    }
+                    if (isHira(eff) && (startsWith(reading, L"ついた") || startsWith(reading, L"つきま") || startsWith(reading, L"つきそう")) &&
+                        (endsWith(prevContext, L"早く") || endsWith(prevContext, L"遅く") || endsWith(prevContext, L"無事に") ||
+                         endsWith(prevContext, L"やっと") || endsWith(prevContext, L"ようやく") ||
+                         (prevLast == L'、' && reading == L"ついた" && nextStarts({L"とたん", L"とき", L"ころ", L"ばかり"})))) {
+                        promoteOrInsert(L"着" + reading.substr(1), L"文脈");
+                        return;
+                    }
+                }
+                // G49. Meeting someone, with the particle in a clause of its own or after …ぶりに
+                //      (田中さん|に|あったよ, 十年ぶりに|あったが).
+                if (isHira(eff) && reading.size() >= 3 && reading[0] == L'あ' && reading[1] == L'っ' && oneOf(L"たて", reading[2])) {
+                    bool person = endsWith(widePrev, L"ぶりに");
+                    if (!person && widePrev.size() >= 3 && (widePrev.back() == L'に' || widePrev.back() == L'と')) {
+                        static constexpr std::wstring_view kWho[] = {
+                            L"さん", L"ちゃん", L"くん", L"君", L"先生", L"友人", L"友達", L"同級生", L"上司", L"先輩", L"後輩",
+                            L"彼", L"彼女", L"恋人", L"家族", L"両親", L"社長", L"部長", L"課長", L"担当者", L"お客様"};
+                        const std::wstring_view who = std::wstring_view(widePrev).substr(0, widePrev.size() - 1);
+                        for (auto w : kWho) if (who.size() >= w.size() && who.substr(who.size() - w.size()) == w) { person = true; break; }
+                    }
+                    if (person) {
+                        promoteOrInsert(L"会" + reading.substr(1), L"文脈");
+                        return;
+                    }
+                }
+                // G50. <clock time> + おき at the end is 起き (七時起き); 十五分おきに stays.
+                if (reading == L"おき" && isHira(eff) && (endsWith(prevContext, L"時") || endsWith(prevContext, L"時半")) &&
+                    (!hasNext || nextStarts({L"だ", L"で", L"、", L"な"}))) {
+                    promoteOrInsert(L"起き", L"文脈");
+                    return;
+                }
+                // G51. つきに before an amount is 月に (月に一万円).
+                if (reading == L"つきに" && isHira(eff) && hasNext &&
+                    nextStarts({L"いち", L"にか", L"にせ", L"にま", L"さん", L"よん", L"ご", L"ろく", L"なな", L"はち", L"きゅう", L"じゅう",
+                                L"ひゃく", L"せん", L"すう", L"なん", L"いっ"})) {
+                    promoteOrInsert(L"月に", L"文脈");
+                    return;
+                }
+                // G52. その / この / あの + けん, and <verb>けん at the end of a note, is 件 (その県、承知しました).
+                if (startsWith(reading, L"けん") && (startsWith(eff, L"県") || startsWith(eff, L"券") || startsWith(eff, L"件"))) {
+                    const std::wstring rest = reading.substr(2);
+                    const bool demo = prevContext == L"その" || prevContext == L"この" || prevContext == L"あの" ||
+                                      prevContext == L"例の" || prevContext == L"先日の" || prevContext == L"先ほどの";
+                    const bool restOk = restIn(rest, {L"", L"は", L"を", L"で", L"に", L"も", L"です", L"ですが", L"ですけど", L"について",
+                                                     L"につきまして", L"に関して", L"だけど", L"なんだけど", L"なのですが"});
+                    const bool afterVerb = rest.empty() && (!hasNext || nextClause == L"、") && prevLast != 0 &&
+                                           oneOf(L"るたい", prevLast) && prevContext.size() >= 3;
+                    // 不具合の|けんですが (G10 knows only the short tails)
+                    const bool afterNo = prevLast == L'の' && prevNoun.size() >= 2 && !startsWith(eff, L"券") &&
+                                         restIn(rest, {L"ですが", L"ですけど", L"ですけれど", L"でして", L"だけど", L"なのですが", L"に関して"});
+                    // (この券は使えません: a ticket keeps 券 when the sentence talks about using / buying it)
+                    const bool ticket = startsWith(eff, L"券") &&
+                        sentenceHas({L"つか", L"りよう", L"ゆうこう", L"わりびき", L"かっ", L"かい", L"こうかん", L"ちけっと", L"くーぽん"});
+                    // (An already right 件 is confirmed here, before a short collocation row can replace it:
+                    //  この件は|わたし… met the row 券 + 渡す.)
+                    if (((demo && restOk) || afterVerb || afterNo) && !ticket) {
+                        promoteOrInsert(L"件" + rest, L"文脈");
+                        return;
+                    }
+                }
+                // G53. News: a sentence- / clause-initial しは whose sentence tells what the city decided is 市は (死は, 詩は).
+                if (reading == L"しは" && (prevContext.empty() || prevLast == L'、') && hasNext &&
+                    (eff == L"死は" || eff == L"詩は" || eff == L"氏は" || eff == L"しは") &&
+                    sentenceHas({L"ほうしん", L"けんとう", L"けいかく", L"はっぴょう", L"よさん", L"じょうれい", L"ほじょ", L"むしょう",
+                                 L"たいぐう", L"ぞうはつ", L"せいび", L"どうにゅう", L"じっし", L"みなおし", L"ぼしゅう", L"よびかけ",
+                                 L"たいさく", L"こうひょう", L"せっち", L"じょせい", L"ちょうみん", L"しみん", L"じゅうみん", L"きめた"})) {
+                    promoteOrInsert(L"市は", L"文脈");
+                    return;
+                }
+                // G55. こんき / らいき is the business term 今期 / 来期 unless the sentence is about a sports season.
+                if ((startsWith(eff, L"今季") || startsWith(eff, L"来季")) && (startsWith(reading, L"こんき") || startsWith(reading, L"らいき")) &&
+                    !sentenceHas({L"しーずん", L"ゆうしょう", L"りーぐ", L"せんしゅ", L"しあい", L"かいまく", L"ちーむ", L"かんとく", L"だりつ",
+                                  L"とくてん", L"ごーる", L"れんしょう", L"ほーむらん", L"とうしゅ", L"いせき", L"ふゆ", L"なつ",
+                                  L"りゅうこう", L"いんふる", L"かふん", L"きゃんぷ", L"すきー", L"ゆき"})) {
+                    promoteOrInsert(eff.substr(0, 1) + L"期" + eff.substr(2), L"文脈");
+                    return;
+                }
+                // G56. みて + もらう / いただく in a sentence about an illness is 診て (早めに診てもらいたい).
+                {
+                    const size_t ep = eff.rfind(L"見て");
+                    const size_t rp = reading.rfind(L"みて");
+                    if (ep != std::wstring::npos && rp != std::wstring::npos && eff.size() - ep == reading.size() - rp) {
+                        const std::wstring after = reading.substr(rp + 2);
+                        bool ask = startsWith(after, L"もら") || startsWith(after, L"いただ") ||
+                                   (after.empty() && nextStarts({L"もら", L"いただ"}));
+                        // v1.2.5: 様子を見ていただけますか (a nursery teacher watching a child) is not a doctor's examination.
+                        if ((rp >= 4 && reading.compare(rp - 4, 4, L"ようすを") == 0) || (rp == 0 && endsWith(prevContext, L"様子を")))
+                            ask = false;
+                        // (いしゃ but not かいしゃ / がいしゃ; ないか = 内科 would also be 誤字がないか)
+                        bool doctor = false;
+                        for (size_t q = sentence.find(L"いしゃ"); q != std::wstring::npos && !doctor; q = sentence.find(L"いしゃ", q + 1)) {
+                            doctor = q == 0 || (sentence[q - 1] != L'か' && sentence[q - 1] != L'が');
+                        }
+                        if (ask && (doctor ||
+                                    sentenceHas({L"びょういん", L"くりにっく", L"しんさつ", L"じゅしん", L"しょほう", L"くすりを", L"せきが",
+                                                 L"ねつが", L"いたむ", L"いたみ", L"いたくて", L"はれて", L"けがを", L"しょうじょう",
+                                                 L"つめもの", L"むしば", L"おくば", L"はぐき", L"ひふか", L"じびか", L"せいけいげか",
+                                                 L"ほっしん", L"めまい", L"はきけ", L"ずつう", L"ふくつう", L"ほねに", L"ほねが", L"だぼく",
+                                                 L"こっせつ", L"れんとげん", L"しんだん"}))) {
+                            promoteOrInsert(eff.substr(0, ep) + L"診" + eff.substr(ep + 1), L"文脈");
+                            return;
+                        }
+                    }
+                }
+                // G57. いきは … かえりは: the outward trip is 行き (息は飛行機).
+                if (startsWith(eff, L"息") && restIn(reading, {L"いきは", L"いきも", L"いきの", L"いきに", L"いきだけ"}) &&
+                    sentenceHas({L"かえり"})) {
+                    promoteOrInsert(L"行き" + reading.substr(2), L"文脈");
+                    return;
+                }
+                // G58. <time>まで + あいている is 開いている (夜七時まで空いている).
+                if (endsWith(prevContext, L"まで") && startsWith(eff, L"空い") && startsWith(reading, L"あいて")) {
+                    promoteOrInsert(L"開" + eff.substr(1), L"文脈");
+                    return;
+                }
+                // G59. <noun>の + あと + から / は / に is 後 (メンテナンスの後から). たあと stays in Hiragana.
+                if (prevLast == L'の' && isHira(eff) && restIn(reading, {L"あとから", L"あとは", L"あとに", L"あとも", L"あとには", L"あとの"})) {
+                    promoteOrInsert(L"後" + reading.substr(2), L"文脈");
+                    return;
+                }
+                // G60. Sentence- / clause-initial いま before more clauses is 今 (今バスに乗ったところ).
+                if (reading == L"いま" && isHira(eff) && hasNext && (prevContext.empty() || prevLast == L'、')) {
+                    promoteOrInsert(L"今", L"文脈");
+                    return;
+                }
+                // G61. <verb>なか、 is 中、 (高齢化が進む中、).
+                if (endsWith(reading, L"なか") && endsWith(eff, L"なか") && eff.size() >= 4 && hasNext && nextClause == L"、" &&
+                    oneOf(L"るくすつむぶぐうた", eff[eff.size() - 3]) && isKanji(eff[0])) {
+                    promoteOrInsert(eff.substr(0, eff.size() - 2) + L"中", L"文脈");
+                    return;
+                }
+                // G62. <topic>は + なんですか is 何ですか.
+                if (prevLast == L'は' && isHira(eff) && restIn(reading, {L"なんですか", L"なんでしょうか", L"なんでしょう"})) {
+                    promoteOrInsert(L"何" + reading.substr(2), L"文脈");
+                    return;
+                }
+                // ---- round 6 (v1.2.4): what was still wrong after the v1.2.4 collocation rows. Each rule names the
+                //      words that tell the two readings apart; without them the clause is left as it is. ----
+                auto endsAny = [](std::wstring_view s, std::initializer_list<std::wstring_view> ws) {
+                    for (auto w : ws) if (s.size() >= w.size() && s.substr(s.size() - w.size()) == w) return true;
+                    return false;
+                };
+                // G63. ご紹介に + あずかり… is written in Hiragana (ご紹介にあずかりました田中です).
+                if (startsWith(reading, L"あずか") && startsWith(eff, L"預") &&
+                    (endsWith(prevContext, L"紹介に") || endsWith(prevContext, L"招きに") || endsWith(prevContext, L"招待に"))) {
+                    promoteOrInsert(reading, L"文脈");
+                    return;
+                }
+                // G64. <span of time / range>に + わたって is the Hiragana function word (約半日にわたって); 海を渡って stays.
+                if (prevLast == L'に' && startsWith(eff, L"渡") &&
+                    (startsWith(reading, L"わたって") || startsWith(reading, L"わたった") || reading == L"わたり" || reading == L"わたる")) {
+                    const std::wstring_view span = std::wstring_view(prevContext).substr(0, prevContext.size() - 1);
+                    if (endsAny(span, {L"日", L"日間", L"時間", L"年", L"年間", L"か月", L"ヶ月", L"カ月", L"週間", L"回", L"度", L"多岐",
+                                       L"長期", L"範囲", L"全域", L"世代", L"生涯", L"項目", L"ページ", L"キロ", L"メートル", L"細部",
+                                       L"全般", L"方面", L"分野", L"長時間", L"数日", L"将来", L"公私", L"詳細"})) {
+                        promoteOrInsert(reading, L"文脈");
+                        return;
+                    }
+                }
+                // G65. <person>に + すすめられ…, and すすめてくれた without an object, is 勧める (人に勧められた食堂).
+                if (startsWith(reading, L"すすめ") && startsWith(eff, L"進め")) {
+                    const std::wstring rest = reading.substr(3);
+                    bool recommend = false;
+                    if (startsWith(rest, L"られ") && prevLast == L'に') {
+                        const std::wstring_view who = std::wstring_view(prevContext).substr(0, prevContext.size() - 1);
+                        recommend = endsAny(who, {L"人", L"さん", L"先生", L"友人", L"友達", L"店員", L"医者", L"医師", L"知人", L"親",
+                                                  L"母", L"父", L"先輩", L"上司", L"同僚", L"彼", L"彼女", L"家族", L"妻", L"夫", L"姉", L"兄"});
+                    }
+                    if (startsWith(rest, L"てくれ") && prevLast != 0 && !oneOf(L"をがはもにで", prevLast)) recommend = true;
+                    if (recommend) {
+                        promoteOrInsert(L"勧" + eff.substr(1), L"文脈");
+                        return;
+                    }
+                }
+                // G66. <organisation>に (+ how long) + つとめ… is 勤める (銀行に五年間勤めておりました).
+                if (startsWith(reading, L"つとめ") && (startsWith(eff, L"努め") || startsWith(eff, L"務め"))) {
+                    bool work = false;
+                    if (prevLast == L'に') {
+                        work = endsAny(std::wstring_view(prevContext).substr(0, prevContext.size() - 1),
+                                       {L"会社", L"銀行", L"役所", L"病院", L"工場", L"商社", L"メーカー", L"企業", L"事務所", L"支店",
+                                        L"本社", L"店", L"局", L"署", L"庁", L"省", L"学校", L"大学", L"園"});
+                    } else if (endsAny(prevContext, {L"年", L"年間", L"長年", L"か月", L"ヶ月", L"まで"})) {
+                        work = sentenceHas({L"かいしゃに", L"ぎんこうに", L"やくしょに", L"びょういんに", L"こうじょうに", L"めーかーに",
+                                            L"きぎょうに", L"じむしょに", L"しょうしゃに", L"だいがくに", L"がっこうに"});
+                    }
+                    if (work) {
+                        promoteOrInsert(L"勤" + eff.substr(1), L"文脈");
+                        return;
+                    }
+                }
+                // G67. かえなく / かえずに / かえた without an object, in a sentence about shopping, is 買える (弁当ならすぐ買えた).
+                if (startsWith(reading, L"かえ") && prevLast != 0 && !oneOf(L"をにへと", prevLast) &&
+                    (startsWith(eff, L"変え") || startsWith(eff, L"替え") || startsWith(eff, L"代え") || startsWith(eff, L"換え"))) {
+                    const std::wstring rest = reading.substr(2);
+                    if ((startsWith(rest, L"なく") || startsWith(rest, L"ず") || rest == L"た" || startsWith(rest, L"たの") ||
+                         startsWith(rest, L"たけ") || startsWith(rest, L"なかっ") || startsWith(rest, L"ない") ||
+                         startsWith(rest, L"ませ") || startsWith(rest, L"まし") || startsWith(rest, L"ます")) &&
+                        sentenceHas({L"よさん", L"ねあが", L"ねだん", L"ぷれぜんと", L"べんとう", L"みせは", L"みせで", L"おみせ",
+                                     L"ぎょうれつ", L"うりき", L"かいもの", L"おかね", L"ざいこ", L"ちけっと", L"げんてい",
+                                     L"こんびに", L"すーぱー", L"つうはん"}) &&
+                        !sentenceHas({L"せってい", L"よてい", L"かみがた", L"ぱすわーど", L"ほうしん", L"けいかく", L"でざいん", L"ひょうじょう"})) {
+                        promoteOrInsert(L"買" + eff.substr(1), L"文脈");
+                        return;
+                    }
+                }
+                // G68. <thing>の + きき + が / は before a word of degree is 効き (エアコンの効きが悪い).
+                if (restIn(reading, {L"ききが", L"ききは", L"ききも"}) && prevLast == L'の' && !startsWith(eff, L"効") && hasNext &&
+                    nextStarts({L"わる", L"いい", L"よい", L"よく", L"よか", L"すご", L"あま", L"つよ", L"よわ", L"いまいち", L"ばつぐん"})) {
+                    promoteOrInsert(L"効き" + reading.substr(2), L"文脈");
+                    return;
+                }
+                // G69. <something to borrow> + かして is 貸して (ノート貸して, 教科書貸してくれる？), not the suffix 化.
+                {
+                    auto lendable = [&](std::wstring_view s) {
+                        return endsAny(s, {L"ノート", L"教科書", L"傘", L"ペン", L"辞書", L"消しゴム", L"充電器", L"お金", L"鍵", L"自転車",
+                                           L"タオル", L"電卓", L"はさみ", L"定規", L"シャーペン", L"鉛筆", L"参考書", L"体操服", L"上着",
+                                           L"ハンカチ", L"ティッシュ"});
+                    };
+                    if (reading == L"か" && eff == L"化" && hasNext && nextStarts({L"して", L"した", L"します", L"しまし"}) && lendable(prevContext)) {
+                        promoteOrInsert(L"貸", L"文脈");
+                        return;
+                    }
+                    const size_t kp = eff.find(L"化し");
+                    if (kp != std::wstring::npos && kp > 0 && reading.find(L"かし") != std::wstring::npos &&
+                        lendable(std::wstring_view(eff).substr(0, kp))) {
+                        promoteOrInsert(eff.substr(0, kp) + L"貸し" + eff.substr(kp + 2), L"文脈");
+                        return;
+                    }
+                }
+                // G70. きゅうこう as the predicate (休講です, 休講になった) is the cancelled class unless the sentence is about trains.
+                if (startsWith(reading, L"きゅうこう") && startsWith(eff, L"急行")) {
+                    const std::wstring rest = reading.substr(5);
+                    const bool pred = restIn(rest, {L"です", L"だ", L"だって", L"らしい", L"だった", L"でした", L"だよ", L"かな", L"になった",
+                                                   L"になる", L"になりました", L"になります", L"のおしらせ", L"のれんらく"}) ||
+                                      (rest == L"に" && nextStarts({L"なっ", L"なる", L"なり"}));
+                    if (pred && !sentenceHas({L"でんしゃ", L"えき", L"のりかえ", L"とま", L"かくえき", L"とっきゅう", L"かいそく", L"ほーむ",
+                                              L"れっしゃ", L"つうか", L"のって", L"のった", L"のる", L"うんてん", L"ばす"})) {
+                        promoteOrInsert(L"休講" + eff.substr(2), L"文脈");
+                        return;
+                    }
+                }
+                // G71. 文系 + かりけいか is か理系か.
+                if (startsWith(reading, L"かりけいか") && !startsWith(eff, L"か理系") && endsWith(prevContext, L"文系")) {
+                    promoteOrInsert(L"か理系か" + reading.substr(5), L"文脈");
+                    return;
+                }
+                // G73. ひ + は / が in a sentence about a fire being put out is 火 (火は約二時間後に消し止められた).
+                if (restIn(reading, {L"ひ", L"ひは", L"ひが", L"ひを", L"ひも"}) && startsWith(eff, L"日") && prevLast != L'の' &&
+                    sentenceHas({L"けしとめ", L"もえうつ", L"もえひろが", L"えんしょう", L"ぜんしょう", L"しょうぼう", L"ちんか", L"ほのお"})) {
+                    promoteOrInsert(L"火" + eff.substr(1), L"文脈");
+                    return;
+                }
+                // G74. うつる in a sentence about a camera / a photo is 写る (逆光で顔が暗く写ってしまった).
+                if (reading.size() >= 3 && startsWith(reading, L"うつ") && oneOf(L"っるらりれ", reading[2]) && startsWith(eff, L"映") &&
+                    sentenceHas({L"かめら", L"しゃしん", L"ぎゃっこう", L"れんず", L"ぴんと", L"ふらっしゅ", L"さつえい"}) &&
+                    !sentenceHas({L"ぼうはん", L"てれび", L"がめん", L"もにたー", L"えいぞう", L"どうが", L"かがみ", L"すいめん", L"びでお"})) {
+                    promoteOrInsert(L"写" + eff.substr(1), L"文脈");
+                    return;
+                }
+                // G76. らいん on a factory floor is ライン, not the app (第二工場のラインで異常が見つかり).
+                if (startsWith(reading, L"らいん") && startsWith(eff, L"LINE") &&
+                    (sentenceHas({L"こうじょう", L"せいさん", L"せいぞう", L"きかい", L"かどう", L"だいいちらいん", L"だいにらいん",
+                                  L"だいさんらいん", L"ごうかくらいん", L"ぼーだーらいん"}) ||
+                     (reading == L"らいんが" && nextStarts({L"とま", L"うご", L"かどう"})))) {
+                    promoteOrInsert(L"ライン" + eff.substr(4), L"文脈");
+                    return;
+                }
+                // G77. …と|<person>が|いっている: the clause two back ends with the quoting と, so the verb is 言う (妻が言っている).
+                if (startsWith(eff, L"行っ") && prevLast != 0 && oneOf(L"がはも", prevLast) && hintsLive &&
+                    (startsWith(reading, L"いってい") || startsWith(reading, L"いってる") || startsWith(reading, L"いってた") ||
+                     startsWith(reading, L"いってお") || startsWith(reading, L"いってま"))) {
+                    for (size_t k = 2; k < _clauseList.size(); ++k) {
+                        if (_clauseList[k] != reading) continue;
+                        const std::wstring& q = _clauseList[k - 2];
+                        const bool quote = (q.size() >= 3 && endsWith(q, L"って")) ||
+                                           (q.size() >= 3 && q.back() == L'と' && oneOf(L"いただるうくすつぬむぶぐよねかな", q[q.size() - 2]) &&
+                                            !endsAny(q, {L"こと", L"ひと", L"あと", L"もっと", L"きっと", L"ずっと", L"やっと", L"ちょっと"}));
+                        if (quote) {
+                            promoteOrInsert(L"言" + eff.substr(1), L"文脈");
+                            return;
+                        }
+                        break;
+                    }
+                }
+                // G78. Function-word いう: a definition (…とは、…ことをいう) and …からといって are written in Hiragana.
+                if (startsWith(eff, L"言") &&
+                    ((endsWith(prevContext, L"ことを") && restIn(reading, {L"いう", L"いいます"}) && sentenceHas({L"とは"})) ||
+                     ((endsWith(prevContext, L"からと") || endsWith(prevContext, L"かと")) && startsWith(reading, L"いって")))) {
+                    promoteOrInsert(reading, L"文脈");
+                    return;
+                }
+                // G79. あってる as "is it right?" after で, and 私には + あっている, is 合う (この道で合ってる？).
+                if (startsWith(reading, L"あって") && startsWith(eff, L"会っ")) {
+                    const std::wstring rest = reading.substr(3);
+                    const bool rightQ = prevLast == L'で' && restIn(rest, {L"る", L"ますか", L"ますよね", L"いますか", L"るよね", L"るかな", L"るか", L"ます"});
+                    const bool suits = endsAny(prevContext, {L"私には", L"わたしには", L"自分には", L"僕には", L"体には", L"肌には", L"性に", L"体質に"}) &&
+                                       (startsWith(rest, L"い") || startsWith(rest, L"る") || startsWith(rest, L"な"));
+                    if (rightQ || suits) {
+                        promoteOrInsert(L"合" + eff.substr(1), L"文脈");
+                        return;
+                    }
+                }
+                // G80. 今度 + あった + とき, and やっと + あえて, is 会う (今度会ったときに詳しく話すね).
+                if (isHira(eff) && reading == L"あった" && nextStarts({L"とき"}) &&
+                    (prevContext == L"今度" || prevContext == L"この前" || prevContext == L"次に" || prevContext == L"前に" ||
+                     prevContext == L"最後に" || prevContext == L"先日" || prevContext == L"初めて" || prevContext == L"久しぶりに")) {
+                    promoteOrInsert(L"会った", L"文脈");
+                    return;
+                }
+                if (isHira(eff) && startsWith(reading, L"あえて") && endsAny(prevContext, {L"やっと", L"ようやく", L"久しぶりに", L"ついに"})) {
+                    promoteOrInsert(L"会" + reading.substr(1), L"文脈");
+                    return;
+                }
+                // G81. まる + 一日 / 一晩 / 一週間 is 丸 (丸一日使って).
+                if (reading == L"まる" && !startsWith(eff, L"丸") && hasNext &&
+                    (nextClause == L"いち" || nextStarts({L"いちにち", L"ひとばん", L"ふつか", L"みっか", L"いっしゅうかん", L"いっかげつ", L"いちねん"}))) {
+                    promoteOrInsert(L"丸", L"文脈");
+                    return;
+                }
+                // G82. <verb>て + みよう… is the Hiragana auxiliary (受けてみようかと考えている).
+                if (prevLast == L'て' && prevContext.size() >= 3 && isKanji(prevContext[0]) && startsWith(reading, L"みよう") && startsWith(eff, L"見よう")) {
+                    promoteOrInsert(reading, L"文脈");
+                    return;
+                }
+            }
+            // ---- round 6 (v1.2.5): 2,400 more sentences in 16 new fields (shopping, child care, cooking, money, care,
+            //      paperwork, transport, housing, games, music, love, science, history, farming, business). ----
+            if (_mappedStat.IsOpen() && Tune(L"g125", 1) != 0) {
+                std::wstring sentence;
+                size_t myIdx = (size_t)-1;
+                if (hintsLive) {
+                    for (size_t k = 0; k < _clauseList.size(); ++k) {
+                        sentence += _clauseList[k];
+                        if (myIdx == (size_t)-1 && _clauseList[k] == reading) myIdx = k;
+                    }
+                }
+                auto sentenceHas = [&](std::initializer_list<std::wstring_view> ws) {
+                    for (auto w : ws) if (sentence.find(w) != std::wstring::npos) return true;
+                    return false;
+                };
+                auto endsAny = [](std::wstring_view s, std::initializer_list<std::wstring_view> ws) {
+                    for (auto w : ws) if (s.size() >= w.size() && s.substr(s.size() - w.size()) == w) return true;
+                    return false;
+                };
+                // Reading of the clause `back` places before this one (empty when unknown).
+                auto clauseBefore = [&](size_t back) -> std::wstring {
+                    if (myIdx == (size_t)-1 || myIdx < back) return std::wstring();
+                    return _clauseList[myIdx - back];
+                };
+                // G83. 言う written as 行く: <what is said>を + いって / いった / いっても (何を言っても, 失礼なことを言って,
+                //      愚痴ばかり言って), 誰にも + いって, 何と + いっても. Not after a route (道を行く, 坂を行った).
+                if (startsWith(eff, L"行") && reading.size() >= 3 && reading[0] == L'い' && reading[1] == L'っ' &&
+                    (reading[2] == L'て' || reading[2] == L'た' || reading[2] == L'ち')) {
+                    const bool said =
+                        (prevLast == L'を' && !endsAny(prevContext, {L"道を", L"路を", L"通りを", L"坂を", L"川を", L"海を", L"空を", L"先を",
+                                                                    L"前を", L"後ろを", L"横を", L"方を", L"中を", L"線を", L"コースを", L"ルートを"})) ||
+                        endsAny(prevContext, {L"ことばかり", L"愚痴ばかり", L"文句ばかり", L"悪口ばかり", L"わがままばかり", L"ぐちばかり",
+                                              L"誰にも", L"だれにも", L"何と", L"なんと", L"何て", L"なんて"});
+                    if (said) {
+                        promoteOrInsert(L"言" + eff.substr(1), L"文脈");
+                        return;
+                    }
+                }
+                // G84. はじめて at the head of the sentence, after a comma, or after やっと / 生まれて / 今日 … is 初めて
+                //      (やっと初めて行ける, 初めて行く場所). 始めて follows an object (練習を始めて), a verb stem (通い|始めて)
+                //      or から / もう一度 (小さなことから始めて), so only these left contexts are taken.
+                if (startsWith(reading, L"はじめて") && startsWith(eff, L"始めて") &&
+                    (prevContext.empty() || prevLast == L'、' ||
+                     endsAny(prevContext, {L"やっと", L"ようやく", L"ついに", L"生まれて", L"人生で", L"今日", L"昨日", L"先日", L"今回",
+                                           L"今年", L"去年", L"最近", L"先週", L"先月", L"実は", L"私は", L"私も", L"僕は", L"僕も"}))) {
+                    const std::wstring b2 = clauseBefore(2);
+                    if (b2.empty() || b2.back() != L'を') {
+                        promoteOrInsert(L"初めて" + eff.substr(3), L"文脈");
+                        return;
+                    }
+                }
+                // G85. 会う after 初めて / 直接 / 実際に (初めて会った日, 直接会って話した), and あえて + うれしい (会えてうれしかった).
+                if (reading.size() >= 3 && reading[0] == L'あ' && (isHira(eff) || startsWith(eff, L"合") || startsWith(eff, L"有")) &&
+                    ((endsAny(prevContext, {L"初めて", L"直接", L"実際に", L"久々に"}) &&
+                      (startsWith(reading, L"あった") || startsWith(reading, L"あって") || startsWith(reading, L"あえ") ||
+                       startsWith(reading, L"あいたい") || startsWith(reading, L"あいま"))) ||
+                     (startsWith(reading, L"あえて") && (reading.size() > 3 ? (reading.find(L"うれし", 3) == 3 || reading.find(L"よかった", 3) == 3)
+                                                                         : nextStarts({L"うれし", L"よかった", L"たのし", L"ほんとうに"}))))) {
+                    promoteOrInsert(L"会" + reading.substr(1), L"文脈");
+                    return;
+                }
+                // G86. おし + の / が / に / を… is the fan word 推し (推しの笑顔, 押しが主演する舞台). 押しが強い / 押しに弱い stay.
+                if (startsWith(eff, L"押し") && startsWith(reading, L"おし") && prevLast != L'を' &&
+                    restIn(reading.substr(2), {L"の", L"が", L"に", L"を", L"は", L"も", L"と", L"から", L"の子", L"かつ"}) &&
+                    !nextStarts({L"つよ", L"よわ", L"つえ", L"つよく"})) {
+                    promoteOrInsert(L"推し" + eff.substr(2), L"文脈");
+                    return;
+                }
+                // G87. ねんのため is 念のため (年のため).
+                if (startsWith(reading, L"ねんのため") && startsWith(eff, L"年の")) {
+                    promoteOrInsert(L"念" + eff.substr(1), L"文脈");
+                    return;
+                }
+                // G88. Time passing after a length of time is the Hiragana たつ (三日たっても, 一年しかたっていない, 一時間もたっていた).
+                if (reading.size() >= 2 && reading[0] == L'た' && oneOf(L"っちつたて", reading[1]) &&
+                    (startsWith(eff, L"立") || startsWith(eff, L"経") || startsWith(eff, L"建") || startsWith(eff, L"発"))) {
+                    std::wstring_view p(prevContext);
+                    for (std::wstring_view part : {L"しか", L"ほど", L"くらい", L"ぐらい", L"近く", L"以上", L"も", L"が", L"は"}) {
+                        if (p.size() > part.size() && p.substr(p.size() - part.size()) == part) { p.remove_suffix(part.size()); break; }
+                    }
+                    if (endsAny(p, {L"日", L"年", L"か月", L"ヶ月", L"カ月", L"か月間", L"分", L"秒", L"時間", L"週間", L"年間", L"日間", L"週"})) {
+                        promoteOrInsert(reading, L"文脈");
+                        return;
+                    }
+                }
+                // G89. おおやさん is the landlord 大家さん (大谷さん).
+                if (startsWith(reading, L"おおやさん") && startsWith(eff, L"大谷")) {
+                    promoteOrInsert(L"大家" + eff.substr(2), L"文脈");
+                    return;
+                }
+                // G90. しゃない in a sentence about trains / buses is 車内 (社内).
+                if (startsWith(reading, L"しゃない") && startsWith(eff, L"社内") &&
+                    sentenceHas({L"でんしゃ", L"ばす", L"えき", L"しんかんせん", L"れっしゃ", L"たくしー", L"ひこうき", L"つうきん", L"のりこ",
+                                 L"じょうしゃ", L"うんてん", L"しゃりょう", L"まんいん", L"つりかわ"})) {
+                    promoteOrInsert(L"車内" + eff.substr(2), L"文脈");
+                    return;
+                }
+                // G91. ゆうべ (+ は / の) is written in Hiragana (ゆうべは長電話に…). MS-IME / the model split it as 夕|べ.
+                if (startsWith(reading, L"ゆうべ") && startsWith(eff, L"夕") && eff.find(L"べ") == std::wstring::npos &&
+                    restIn(reading.substr(3), {L"", L"は", L"の", L"も", L"から", L"、"})) {
+                    promoteOrInsert(reading, L"文脈");
+                    return;
+                }
+                // G92. 吐く written as 履く in a sentence about being sick (子どもが何度も吐いている, 犬が突然吐く).
+                if (startsWith(eff, L"履") && reading.size() >= 2 && reading[0] == L'は' &&
+                    !sentenceHas({L"くつ", L"ずぼん", L"すかーと", L"すりっぱ", L"さんだる", L"ぶーつ", L"げた", L"はきもの", L"ぱんつ",
+                                  L"たいつ", L"すにーかー", L"ながぐつ", L"じーんず", L"はかま", L"きゃたぴら", L"たび"}) &&
+                    sentenceHas({L"なんども", L"なんかい", L"げり", L"ねつ", L"きもちわる", L"たいちょう", L"びょういん", L"じゅうい",
+                                 L"ぐあい", L"はきけ", L"しょうにか", L"とつぜん", L"よって", L"よい", L"ちを", L"もどし"})) {
+                    promoteOrInsert(L"吐" + eff.substr(1), L"文脈");
+                    return;
+                }
+                // G94. <family member>が + なくなっ… is 亡くなる (親がなくなったあとの相続).
+                if (startsWith(reading, L"なくな") && (isHira(eff) || startsWith(eff, L"無く")) &&
+                    endsAny(prevContext, {L"親が", L"父が", L"母が", L"祖父が", L"祖母が", L"夫が", L"妻が", L"主人が", L"父親が", L"母親が",
+                                          L"おじいちゃんが", L"おばあちゃんが", L"祖父母が", L"両親が", L"義父が", L"義母が", L"恩師が"})) {
+                    promoteOrInsert(L"亡" + reading.substr(1), L"文脈");
+                    return;
+                }
+                // G95. 皮 / 殻 + を / が + むく… is the Hiragana むく (皮をむいて, 殻がきれいにむけない), not 向く.
+                if (startsWith(eff, L"向") && reading.size() >= 2 && reading[0] == L'む' && oneOf(L"くいけかこ", reading[1]) &&
+                    (endsAny(prevContext, {L"皮を", L"皮が", L"殻を", L"殻が", L"かわを", L"からを", L"薄皮を", L"外皮を"}) ||
+                     (endsAny(prevContext, {L"きれいに", L"うまく", L"簡単に", L"するっと", L"つるっと"}) &&
+                      (clauseBefore(2).find(L"から") != std::wstring::npos || clauseBefore(2).find(L"かわ") != std::wstring::npos)))) {
+                    promoteOrInsert(reading, L"文脈");
+                    return;
+                }
+                // G93. こうえん in a sentence about a stage / concert is 公演 (公園).
+                if (startsWith(reading, L"こうえん") && startsWith(eff, L"公園") &&
+                    sentenceHas({L"らいぶ", L"ぶたい", L"ちけっと", L"こんさーと", L"つあー", L"げきだん", L"かしゅ", L"ばんど", L"みゅーじかる",
+                                 L"しゅえん", L"かいえん", L"しゅつえん", L"らいにち", L"おーけすとら", L"かぶき", L"えんそう"})) {
+                    promoteOrInsert(L"公演" + eff.substr(2), L"文脈");
+                    return;
+                }
+            }
+            // G54 (v1.2.4). Permission / concession: て / で / でも / ても + よい is written in Hiragana (切り替えてよいそうなので).
+            if (_mappedStat.IsOpen() && Tune(L"g124", 1) != 0 && startsWith(reading, L"よい") && startsWith(eff, L"良い") &&
+                prevLast != 0 && oneOf(L"てでも", prevLast)) {
+                promoteOrInsert(L"よい" + eff.substr(2), L"文脈");
+                return;
+            }
+            // G96 (v1.2.6). Evaluation after が / と / の / ほうが / も: よい is written in Hiragana (塗り直すのがよい,
+            // メモしていくとよい, バランスのよい食事). Tuning sentences: よい 30 : 良い 13 overall.
+            if (_mappedStat.IsOpen() && Tune(L"g126", 1) != 0 && startsWith(reading, L"よい") && startsWith(eff, L"良い") &&
+                prevLast != 0 && oneOf(L"がとのも", prevLast) &&
+                [&] { for (const wchar_t* w : {L"都合の", L"仲の", L"運の", L"調子の", L"具合の", L"気前の", L"頭の", L"威勢の", L"景気の"}) { const std::wstring s(w); if (prevContext.size() >= s.size() && prevContext.compare(prevContext.size() - s.size(), s.size(), s) == 0) return false; } return true; }()) {
+                promoteOrInsert(L"よい" + eff.substr(2), L"文脈");
+                return;
+            }
+            // G97 (v1.2.6). <past verb>た / だ + かいが(あ / な) is 甲斐, written かい (続けたかいがあった), never 海 / 会 / 貝.
+            if (_mappedStat.IsOpen() && Tune(L"g126", 1) != 0 && (reading == L"かいが" || startsWith(reading, L"かいがあ") || startsWith(reading, L"かいがな")) && !startsWith(eff, L"かい") &&
+                (prevLast == L'た' || prevLast == L'だ')) {
+                promoteOrInsert(reading, L"文脈");
+                return;
+            }
+            // G41. Collocation table (Collocation.h): the word next to this clause decides between homophones
+            //      (経費を生産 -> 精算, 講座を開く -> 口座を, 体温を図ります -> 測ります). The second-word form is applied
+            //      only when the rest of the clause is plain okurigana, i.e. the current rendering ends the same way.
+            //      Part of the v1.2.1 engine: without the model file the behaviour stays that of v1.2.0.
+            if (statTuning.useCollocations && _mappedStat.IsOpen() &&
+                eff.find_first_of(L"0123456789０１２３４５６７８９") == std::wstring::npos) { // 6時 stays 6時 (not 六時)
+                const CollocationTable& ct = CollocationTable::Get();
+                std::wstring want;
+                const int homo127 = Tune(L"homo127", 8191 & ~128);
+                // homo127 bit 32: the reading of the clauses before this one, so that a row is taken only when its first
+                // word is read as the row says (敵を|うつ: 敵 = てき here, the row 敵 = かたき + 討つ does not hold).
+                std::wstring prevReading;
+                if ((homo127 & 32) && hintsLive) {
+                    for (size_t k = 0; k < _clauseList.size(); ++k) {
+                        if (_clauseList[k] == reading) break;
+                        prevReading += _clauseList[k];
+                    }
+                }
+                const std::wstring* prevReadingP = (homo127 & 32) && !prevReading.empty() ? &prevReading : nullptr;
+                // v1.2.3: the table says how much of the reading follows the row's word (`restLen`), so a current
+                // rendering that spells the stem otherwise is re-based on it: 抑えてあります -> 押さえてあります,
+                // 取り直したい -> 撮り直したい (the rest of the rendering, 直したい, is kept).
+                auto rebase = [&](std::wstring& w, size_t restLen) {
+                    if (restLen == 0 || restLen >= reading.size() || restLen >= w.size()) return false;
+                    const size_t stemLen = reading.size() - restLen;
+                    auto kanjiCh = [](wchar_t c) { return (c >= 0x4E00 && c <= 0x9FFF) || c == 0x3005; };
+                    auto hiraCh = [](wchar_t c) { return c >= 0x3041 && c <= 0x3096; };
+                    size_t head = 0; // the leading Kanji of the current rendering = its spelling of the stem
+                    while (head < eff.size() && kanjiCh(eff[head])) ++head;
+                    if (head == 0 || head >= eff.size() || head > stemLen) return false;
+                    size_t run = head; // the Hiragana that follows it
+                    while (run < eff.size() && hiraCh(eff[run])) ++run;
+                    if (run == head) return false;
+                    const std::wstring kana = eff.substr(head, run - head);
+                    size_t p = std::wstring::npos; // where that Hiragana stands in the reading
+                    if (run == eff.size()) {
+                        if (kana.size() < reading.size() && reading.compare(reading.size() - kana.size(), kana.size(), kana) == 0)
+                            p = reading.size() - kana.size();
+                    } else {
+                        p = reading.find(kana, head);
+                    }
+                    if (p == std::wstring::npos || p < head || p > stemLen || stemLen - p > kana.size()) return false;
+                    // 話|を is the noun, not the verb stem 話し + を: the row's okurigana is missing and a particle follows.
+                    if (p == stemLen && hiraCh(w[w.size() - restLen - 1]) &&
+                        std::wstring_view(L"をがはもにでのとへや").find(reading[stemLen]) != std::wstring_view::npos) return false;
+                    w = w.substr(0, w.size() - restLen) + eff.substr(head + (stemLen - p));
+                    return true;
+                };
+                // v1.2.3: `want` is the same word form as the current rendering (its Hiragana tail is the common tail),
+                // or the current rendering is still unconverted.
+                auto sameForm = [&](const std::wstring& w) {
+                    size_t common = 0;
+                    while (common < w.size() && common < eff.size() && w[w.size() - 1 - common] == eff[eff.size() - 1 - common]) ++common;
+                    size_t kanaTail = 0;
+                    for (size_t k = w.size(); k-- > 0;) {
+                        if (!((w[k] >= 0x3041 && w[k] <= 0x3096) || w[k] == L'ー')) break;
+                        ++kanaTail;
+                    }
+                    return common >= kanaTail || isHira(eff);
+                };
+                size_t lemRest = 0;
+                // v1.2.3 (measured, off by default: tune key collocAgree): an adjacent row that names the rendering
+                // this clause already has would confirm it and stop the sentence-scope forms below ('*' rows, topic
+                // forms). On the development sentences this fixed nothing and broke one (去年より|慎重が一センチ縮んで:
+                // a short prefix row "confirmed" 慎重 before the '*' row 身長 + 縮む could correct it).
+                bool adjacentAgrees = false;
+                // (homo127 bit 1024: when the wider context fails, the previous clause alone: 毎日|卵を|うんで, where 毎日卵
+                //  reads as one Kanji word and hides the one-Kanji word 卵.)
+                size_t brLen = 0;
+                const bool secondHit = !prevContext.empty() &&
+                    (ct.DecideSecond(widePrev, reading, want, &lemRest, false, prevReadingP, &brLen) ||
+                     ((homo127 & 1024) && widePrev != prevContext && ct.DecideSecond(prevContext, reading, want, &lemRest, false, prevReadingP, &brLen)));
+                if (secondHit && want == eff) {
+                    adjacentAgrees = Tune(L"collocAgree", 0) != 0;
+                } else if (secondHit) {
+                    size_t common = 0; // length of the common Hiragana tail of `want` and the current rendering
+                    while (common < want.size() && common < eff.size() &&
+                           want[want.size() - 1 - common] == eff[eff.size() - 1 - common]) ++common;
+                    size_t kanaTail = 0;
+                    for (size_t k = want.size(); k-- > 0;) {
+                        if (!((want[k] >= 0x3041 && want[k] <= 0x3096) || want[k] == L'ー')) break;
+                        ++kanaTail;
+                    }
+                    // A line that keeps the word in Hiragana (汗を|かいた, うまく|いった): `want` is all Hiragana, so the
+                    // test above cannot hold; the current rendering must then be Kanji + the same okurigana (書いた, 行った).
+                    size_t effKana = 0;
+                    for (size_t k = eff.size(); k-- > 0;) {
+                        if (!(eff[k] >= 0x3041 && eff[k] <= 0x3096)) break;
+                        ++effKana;
+                    }
+                    const bool keepsKana = isHira(want) && common > 0 && common >= effKana;
+                    bool formOk = common >= kanaTail || isHira(eff) || keepsKana;
+                    if (!formOk && lemRest > 0) formOk = rebase(want, lemRest) && want != eff;
+                    // v1.2.7 (homo127 bit 4096): the current rendering has no Hiragana at all (大森, 包, 書い→ none) and the
+                    // row's reading covers the whole word: what is left of the clause is nothing or one particle
+                    // (牛丼の|おおもり -> 大盛り, ギフト用の|つつみ -> 包み). A short row that ends inside a word (書類 -> 書るい)
+                    // leaves more than a particle and stays blocked.
+                    if (!formOk && lemRest == 0 && brLen > 0 && (homo127 & 4096)) {
+                        const std::wstring restR = reading.substr(brLen);
+                        bool noHira = eff.size() > restR.size() && eff.compare(eff.size() - restR.size(), restR.size(), restR) == 0;
+                        for (size_t k = 0; noHira && k + restR.size() < eff.size(); ++k) if (eff[k] >= 0x3041 && eff[k] <= 0x3096) noHira = false;
+                        bool particleRest = restR.empty();
+                        for (const wchar_t* p : {L"を", L"が", L"に", L"で", L"は", L"も", L"の", L"と", L"へ", L"や", L"から", L"まで", L"より"})
+                            if (restR == p) particleRest = true;
+                        // (not when the row only adds okurigana to the same Kanji: 話を -> 話しを is the noun, not 話す)
+                        const std::wstring effHead = eff.substr(0, eff.size() - restR.size());
+                        const bool sameKanji = want.compare(0, effHead.size(), effHead) == 0;
+                        if (noHira && particleRest && !isHira(want) && !sameKanji) formOk = true;
+                    }
+                    // v1.2.7 (homo127 bit 2048): a prefix row names only the head word (瓶 -> 便) and the rest of the clause
+                    // is the reading in Kana: keep the rest of the current rendering (便に振り替えて, not 便にふりかえて).
+                    if (!formOk && lemRest == 0 && (homo127 & 2048)) {
+                        size_t h = 0, h2 = 0;
+                        while (h < want.size() && isKanji(want[h])) ++h;
+                        while (h2 < eff.size() && isKanji(eff[h2])) ++h2;
+                        if (h > 0 && h == h2 && h < want.size() && h < eff.size() && want[h] == eff[h] && !isKanji(eff[h])) {
+                            want = want.substr(0, h) + eff.substr(h);
+                            formOk = want != eff;
+                        }
+                    }
+                    if (!formOk && lemRest == 0 && gCollocationOptions.lemma) {
+                        // The prefix row does not fit this word form (会場は|抑えてあります, row おさえ / 押さえ): a
+                        // lemma row, whose conjugation the table has checked, may be re-based on the rendering.
+                        std::wstring w2;
+                        if (ct.DecideSecond(widePrev, reading, w2, &lemRest, true, prevReadingP) && w2 != eff &&
+                            (sameForm(w2) || (rebase(w2, lemRest) && w2 != eff))) {
+                            want = w2;
+                            formOk = true;
+                        }
+                    }
+                    if (formOk) {
+                        promoteOrInsert(want, L"文脈");
+                        return;
+                    }
+                }
+                // v1.2.7 (homo127 bit 256): the clause is a verb stem cut off from its auxiliary (すすめ|られて, おさえ|られない,
+                // ね|られて): the row's conjugation check needs the auxiliary, so the next clause is read with it.
+                if (!secondHit && (homo127 & 256) && hasNext && !prevContext.empty() && isHira(nextClause) &&
+                    (startsWith(nextClause, L"られ") || startsWith(nextClause, L"させ") || startsWith(nextClause, L"れる") ||
+                     startsWith(nextClause, L"れた") || startsWith(nextClause, L"れて") || startsWith(nextClause, L"れな"))) {
+                    std::wstring w;
+                    size_t lr = 0;
+                    if (ct.DecideSecond(widePrev, reading + nextClause, w, &lr, false, prevReadingP) &&
+                        w.size() > nextClause.size() && w.compare(w.size() - nextClause.size(), nextClause.size(), nextClause) == 0) {
+                        w.resize(w.size() - nextClause.size());
+                        size_t common = 0;
+                        while (common < w.size() && common < eff.size() && w[w.size() - 1 - common] == eff[eff.size() - 1 - common]) ++common;
+                        size_t kanaTail = 0;
+                        for (size_t k = w.size(); k-- > 0;) { if (!((w[k] >= 0x3041 && w[k] <= 0x3096) || w[k] == L'ー')) break; ++kanaTail; }
+                        if (w != eff && !isHira(w) && common >= kanaTail && common < w.size()) {
+                            promoteOrInsert(w, L"文脈");
+                            return;
+                        }
+                    }
+                }
+                bool lightPartner = false;
+                // v1.2.7 (homo127 bit 2): the light-partner guard below holds only when the table also names another
+                // spelling of this word with that partner (自信が|ある and 地震が|ある). A row that alone names the word
+                // with ある / ない is evidence like any other (異常は|なくて, ご清聴|ありがとう).
+                bool otherSpelling = true;
+                const bool firstHit = hasNext && ct.DecideFirst(reading, nextClause, want, &lightPartner,
+                                                                (homo127 & 2) ? &otherSpelling : nullptr);
+                if (firstHit && want == eff) {
+                    adjacentAgrees = Tune(L"collocAgree", 0) != 0;
+                } else if (firstHit) {
+                    bool effHasKanji = false;
+                    for (wchar_t c : eff) if (c >= 0x4E00 && c <= 0x9FFF) { effHasKanji = true; break; }
+                    // (ある itself keeps the guard: 一時間|いじょう|あるので is 以上 although only 異常 + ある is in the table)
+                    const bool aru = nextClause.size() >= 2 && nextClause[0] == L'あ' && oneOf(L"るりっれろ", nextClause[1]) &&
+                                     !startsWith(nextClause, L"ありがと");
+                    if (!(lightPartner && (otherSpelling || aru) && effHasKanji && statTuning.collocationLightGuard)) {
+                        promoteOrInsert(want, L"文脈");
+                        return;
+                    }
+                }
+                // v1.2.7 (homo127 bit 1): both words of a row inside ONE clause (じしんにそなえて, きをつかわなくて,
+                // あとをたたない). The forms above only look across clause boundaries, and the whole-sentence conversion
+                // often keeps "A + particle + B" in one clause. The reading is cut after a particle, the rendering at the
+                // same place (exactly one place must fit), and each half is decided like an adjacent clause.
+                if (!firstHit && !secondHit && (homo127 & 1) && reading.size() >= 4 && !isHira(eff)) {
+                    auto hiraC = [](wchar_t c) { return c >= 0x3041 && c <= 0x3096; };
+                    auto kanjiC = [](wchar_t c) { return (c >= 0x4E00 && c <= 0x9FFF) || c == 0x3005 || (c >= 0x30A1 && c <= 0x30FC); };
+                    // Could rendering `e` be the conversion of reading `r`? Its Hiragana, in order, are in `r`; a
+                    // leading / trailing Hiragana run is the start / end of `r`.
+                    auto fits = [&](std::wstring_view e, std::wstring_view r) {
+                        if (e.empty() || r.empty()) return false;
+                        size_t j = 0;
+                        for (wchar_t c : e) {
+                            if (!hiraC(c)) continue;
+                            while (j < r.size() && r[j] != c) ++j;
+                            if (j == r.size()) return false;
+                            ++j;
+                        }
+                        if (hiraC(e.front()) && e.front() != r.front()) return false;
+                        if (hiraC(e.back()) && e.back() != r.back()) return false;
+                        if (!hiraC(e.back()) && hiraC(r.back()) && !kanjiC(e.back())) return false;
+                        return e.size() <= r.size();
+                    };
+                    static constexpr std::wstring_view kPartEnd = L"をがにではもとのへ";
+                    for (size_t p = 2; p + 2 <= reading.size(); ++p) {
+                        if (kPartEnd.find(reading[p - 1]) == std::wstring_view::npos) continue;
+                        const std::wstring r1 = reading.substr(0, p), r2 = reading.substr(p);
+                        size_t q = std::wstring::npos;
+                        int nq = 0;
+                        for (size_t k = 2; k + 1 <= eff.size(); ++k) {
+                            if (eff[k - 1] != reading[p - 1] || !kanjiC(eff[k - 2])) continue;
+                            if (k == eff.size() || !fits(std::wstring_view(eff).substr(0, k), r1) ||
+                                !fits(std::wstring_view(eff).substr(k), r2)) continue;
+                            q = k;
+                            ++nq;
+                        }
+                        if (nq != 1) continue;
+                        const std::wstring e1 = eff.substr(0, q), e2 = eff.substr(q);
+                        std::wstring w;
+                        // the second word, after the first one in this clause
+                        size_t lr = 0;
+                        const std::wstring pr1 = prevReading + r1;
+                        if (ct.DecideSecond(prevContext + e1, r2, w, &lr, false, (homo127 & 32) ? &pr1 : nullptr) && w != e2) {
+                            size_t common = 0;
+                            while (common < w.size() && common < e2.size() && w[w.size() - 1 - common] == e2[e2.size() - 1 - common]) ++common;
+                            size_t kanaTail = 0;
+                            for (size_t k = w.size(); k-- > 0;) { if (!(hiraC(w[k]) || w[k] == L'ー')) break; ++kanaTail; }
+                            bool kanjiHead = false;
+                            for (size_t k = 0; k + common < e2.size(); ++k) kanjiHead = kanjiHead || kanjiC(e2[k]);
+                            if (common >= kanaTail && common < w.size() && kanjiHead && !isHira(w)) {
+                                promoteOrInsert(e1 + w, L"文脈");
+                                return;
+                            }
+                        }
+                        // the first word, before the second one in this clause
+                        bool light = false;
+                        if (ct.DecideFirst(r1, r2, w, &light) && w != e1 && !(light && statTuning.collocationLightGuard)) {
+                            size_t head = 0;
+                            while (head < e1.size() && kanjiC(e1[head])) ++head;
+                            size_t whead = 0;
+                            while (whead < w.size() && kanjiC(w[whead])) ++whead;
+                            if (head > 0 && whead > 0 && e1.substr(head) == w.substr(whead)) {
+                                promoteOrInsert(w + e2, L"文脈");
+                                return;
+                            }
+                        }
+                    }
+                }
+                // v1.2.4: an adjacent row that names the rendering this clause already has stops the v1.2.1 topic
+                // forms below (ウイルス対策ソフトの|期限が|切れそう: 期限 + 切れ is confirmed, so ウイルス + 起源 from the far
+                // clause must not replace it). The '*' rows are still tried (see collocAgree above).
+                const bool adjacentSame = ((secondHit || firstHit) && want == eff) && Tune(L"collocAgreeTopic", 1) != 0;
+                // v1.2.4: the partner may stand one adverb / quantity clause further on
+                // (仕様が|また|変わった, 校庭を|五周|走ってから, 写真を|たくさん|撮った).
+                if (!firstHit && hasNext && Tune(L"collocSkip", 1) != 0 && hintsLive) {
+                    size_t self = _clauseList.size();
+                    for (size_t k = 0; k < _clauseList.size(); ++k) if (_clauseList[k] == reading) { self = k; break; }
+                    if (self + 2 < _clauseList.size()) {
+                        static constexpr std::wstring_view kAdverbs[] = {
+                            L"また", L"もう", L"まだ", L"すぐ", L"すぐに", L"よく", L"すこし", L"ちょっと", L"ぜんぶ", L"いつも", L"たくさん",
+                            L"かなり", L"とても", L"すごく", L"やっと", L"ようやく", L"ずっと", L"もっと", L"きゅうに", L"さらに", L"いちど",
+                            L"なんども", L"なんかいも", L"しっかり", L"ちゃんと", L"きちんと", L"ゆっくり", L"はやく", L"じぶんで",
+                            L"みんなで", L"ひとりで", L"いっしょに", L"すでに", L"ほとんど", L"ぜんぜん", L"あまり", L"まったく", L"だいぶ",
+                            L"けっこう", L"そろそろ", L"さっき", L"いま", L"きょう", L"あした", L"きのう", L"まいにち", L"まいあさ",
+                            L"ときどき", L"たまに", L"いったん", L"とりあえず", L"じゅうぶん", L"すべて", L"はんぶん", L"いっぱい",
+                            L"すっかり", L"うまく", L"ていねいに", L"ねんいりに", L"こまめに", L"ひさしぶりに", L"はじめて", L"あらためて"};
+                        bool skippable = false;
+                        for (auto a : kAdverbs) if (nextClause == a) { skippable = true; break; }
+                        if (!skippable) {
+                            // a quantity (五周, 二時間, 三回): the whole-sentence conversion wrote it with a numeral
+                            for (const auto& h : _clauseHints) {
+                                if (h.first != nextClause) continue;
+                                skippable = !h.second.empty() &&
+                                    std::wstring_view(L"一二三四五六七八九十百千数何半0123456789").find(h.second[0]) != std::wstring_view::npos &&
+                                    h.second.size() <= 6 && !oneOf(L"をがはもにでのとへ", h.second.back());
+                                break;
+                            }
+                        }
+                        bool light2 = false;
+                        std::wstring want2;
+                        if (skippable && ct.DecideFirst(reading, _clauseList[self + 2], want2, &light2) && want2 != eff) {
+                            bool effHasKanji = false;
+                            for (wchar_t c : eff) if (c >= 0x4E00 && c <= 0x9FFF) { effHasKanji = true; break; }
+                            if (!(light2 && effHasKanji && statTuning.collocationLightGuard)) {
+                                promoteOrInsert(want2, L"文脈");
+                                return;
+                            }
+                        }
+                    }
+                }
+                // v1.2.3 modifier form: a verb directly before the noun it modifies (とまった|やどは -> 泊まった).
+                if (hasNext && ct.DecideByModifiedNoun(reading, nextClause, want, &lemRest) && want != eff &&
+                    (sameForm(want) || (rebase(want, lemRest) && want != eff))) {
+                    promoteOrInsert(want, L"文脈");
+                    return;
+                }
+                // v1.2.3 sentence scope: rows marked '*' hold wherever the two words stand in the sentence.
+                if (gCollocationOptions.star && hintsLive && _clauseList.size() >= 2 && !adjacentAgrees) {
+                    size_t self = _clauseList.size();
+                    for (size_t k = 0; k < _clauseList.size(); ++k) if (_clauseList[k] == reading) { self = k; break; }
+                    if (self < _clauseList.size()) {
+                        std::vector<std::wstring> surfaces(_clauseList.size());
+                        for (size_t k = 0; k < _clauseList.size(); ++k) {
+                            for (const auto& h : _clauseHints) if (h.first == _clauseList[k]) { surfaces[k] = h.second; break; }
+                        }
+                        if (ct.DecideSecondStar(_clauseList, surfaces, self, want, &lemRest) && want != eff &&
+                            (sameForm(want) || (rebase(want, lemRest) && want != eff))) {
+                            promoteOrInsert(want, L"文脈");
+                            return;
+                        }
+                        if (ct.DecideFirstStar(_clauseList, surfaces, self, want) && want != eff) {
+                            promoteOrInsert(want, L"文脈");
+                            return;
+                        }
+                    }
+                }
+                // Topic forms: the partner word stands elsewhere in the sentence (サッカーの…|かんせんした -> 観戦した).
+                if (statTuning.collocationTopic && hintsLive && !_clauseList.empty() && !adjacentAgrees && !adjacentSame) {
+                    size_t self = _clauseList.size();
+                    for (size_t k = 0; k < _clauseList.size(); ++k) if (_clauseList[k] == reading) { self = k; break; }
+                    if (self < _clauseList.size()) {
+                        // The clause right before this one is left to the adjacent form above, whose particle list is
+                        // the evidence (家族の形態, but 家族に|携帯を).
+                        if ((statTuning.collocationTopic & 1) && self >= 2) {
+                            std::wstring soFar;
+                            for (size_t k = 0; k + 1 < self; ++k) {
+                                const std::wstring* hs = nullptr;
+                                for (const auto& h : _clauseHints) if (h.first == _clauseList[k]) { hs = &h.second; break; }
+                                soFar += hs ? *hs : _clauseList[k];
+                            }
+                            if (ct.DecideSecondTopic(soFar, reading, want) && want != eff) {
+                                size_t common = 0;
+                                while (common < want.size() && common < eff.size() &&
+                                       want[want.size() - 1 - common] == eff[eff.size() - 1 - common]) ++common;
+                                size_t kanaTail = 0;
+                                for (size_t k = want.size(); k-- > 0;) {
+                                    if (!((want[k] >= 0x3041 && want[k] <= 0x3096) || want[k] == L'ー')) break;
+                                    ++kanaTail;
+                                }
+                                // The current rendering must be the same kind of word: the same okurigana / particle
+                                // tail, and Kanji before it (いこう = 行こう is a verb form, not 以降 / 意向).
+                                bool sameShape = common >= kanaTail && eff.size() > common;
+                                for (size_t k = 0; sameShape && k + common < eff.size(); ++k) {
+                                    wchar_t c = eff[k];
+                                    if ((c >= 0x3041 && c <= 0x3096)) sameShape = false;
+                                }
+                                if (sameShape) {
+                                    promoteOrInsert(want, L"文脈");
+                                    return;
+                                }
+                            }
+                        }
+                        if ((statTuning.collocationTopic & 2) && self + 2 < _clauseList.size() &&
+                            ct.DecideFirstTopic(reading, _clauseList, self + 2, want) && want != eff) {
+                            promoteOrInsert(want, L"文脈");
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        // S. Sentence-context hint: the whole-sentence conversion (MS-IME's, or Addy's own Viterbi when MS-IME is
+        //    off / did not segment) of exactly this clause, recorded by SegmentIntoClauses(). Addy's own
+        //    curated sources (trending / net slang / mixed EN) keep #1; everything else defers to sentence context.
+        (void)useMsIme;
+        // A symbol / emoji hint (✅して for ちぇっくして, ±の for すうがくの) is never sentence context either.
+        if (hint && HasSymbolChar(*hint)) hint = nullptr;
+        // A forced-Katakana hint for a conjugated native word (アイテル for 空いてる) is not sentence context.
+        if (hint && IsPureKatakanaWord(*hint) && !HasLoanwordMarker(*hint) &&
+            (endsWith(reading, L"てる") || endsWith(reading, L"てた") || endsWith(reading, L"ます") ||
+             endsWith(reading, L"ました") || endsWith(reading, L"ません") || endsWith(reading, L"でした"))) {
+            // (not たい/ない/い: ネクタイ, ハワイ are real loanwords)
+            // v1.2.3: ... and neither is a Katakana word the model has in its dictionary (ホテル for ほてる:
+            // 那覇空港から|ホテル|までは came out as 火照る).
+            bool modelWord = false;
+            if (_mappedStat.IsOpen()) {
+                uint32_t cnt = 0;
+                const AddyStatToken* toks = _mappedStat.Lookup(reading, cnt);
+                for (uint32_t k = 0; k < cnt && !modelWord; ++k) {
+                    modelWord = toks[k].cost <= 6500 && _mappedStat.Surface(toks[k]) == *hint;
+                }
+            }
+            if (!modelWord) hint = nullptr;
+        }
+        if (hint) {
+            if (!hint->empty() && *hint == top.text) return; // both engines agree
+            if (hint && !hint->empty()) {
+                bool addySpecial = (top.annotation == L"流行・ネット" || top.annotation == L"ネット・動画" ||
+                                    top.annotation == L"日英混合");
+                // (Measured on the 962-sentence simulation: gating the hint by Addy's LM/natural-Hiragana confidence,
+                //  by "unconverted hint", or by a 2-of-3 vote with MS-IME's isolated-clause result all LOST accuracy;
+                //  the sentence context wins far more often than it misleads.)
+                if (!addySpecial) {
+                    size_t k = findText(*hint);
+                    if (k < result.size()) promote(k);
+                    else result.insert(result.begin(), CandidateItem{ *hint, L"文脈", false, false, false, false });
+                    return;
+                }
+            }
+        }
+
+        // A. te-form + subsidiary verb -> Hiragana (起きます/降ります/置いた/見る/包ね -> おきます/おります/おいた/みる/くるね)
+        if (prevContext.size() >= 2) {
+            wchar_t last = prevContext.back();
+            wchar_t prev = prevContext[prevContext.size() - 2];
+            bool teForm = (last == L'て') || (last == L'で' && (prev == L'ん' || prev == L'い'));
+            if (teForm && IsSubsidiaryVerbReading(reading)) {
+                size_t k = findText(reading);
+                if (k < result.size()) promote(k);
+                else result.insert(result.begin(), CandidateItem{ reading, L"補助動詞", false, false, false, false });
+                return;
+            }
+        }
+
+        // B. 御 + word when the お/ご spelling is also offered (御世話に/御連絡します/御指摘 -> お世話に/ご連絡します/ご指摘)
+        if (top.text.size() >= 2 && top.text[0] == L'御' && (reading[0] == L'お' || reading[0] == L'ご')) {
+            size_t k = findText(std::wstring(1, reading[0]) + top.text.substr(1));
+            if (k < result.size()) { promote(k); return; }
+        }
+
+        // C. Never commit an emoji as the #1 of a kana clause when a word candidate exists (⛓️‍💥 -> 壊れた,
+        //    10k sim: ✅して / ±の / ℃を from the lattice -> チェックして / 数学の / 単位を)
+        if (top.annotation.find(L"絵文字") != std::wstring::npos || (reading.size() >= 3 && HasSymbolChar(top.text))) {
+            for (size_t k = 1; k < result.size(); ++k) {
+                const auto& c = result[k];
+                if (c.annotation.find(L"絵文字") == std::wstring::npos && c.annotation.find(L"記号") == std::wstring::npos &&
+                    !IsSymbolOnly(c.text) && !HasSymbolChar(c.text)) { promote(k); return; }
+            }
+        }
+
+        // D. Forced Katakana of a conjugated native phrase (シマス/アリマス/シテル/ツクヨ) -> first non-Katakana candidate
+        if (IsPureKatakanaWord(top.text) && !HasLoanwordMarker(top.text) && MappedJpDict::ReadingLooksInflected(reading)) {
+            for (size_t k = 1; k < result.size(); ++k) {
+                const auto& c = result[k];
+                if (!IsPureKatakanaWord(c.text) && !IsSymbolOnly(c.text) && c.annotation.find(L"絵文字") == std::wstring::npos) {
+                    promote(k); return;
+                }
+            }
+        }
+    }
+
+    std::vector<CandidateItem> Convert(
+        const std::wstring& reading,
+        const std::wstring& rawAscii,
+        bool useMsImeFallback,
+        bool autoEnglishMix,
+        int maxCandidates,
+        bool autoCorrectTypo = true,
+        bool enableLearning = true,
+        bool enablePrediction = true,
+        bool enableDynamicConvert = true,
+        const std::wstring& prevContext = L"") {
+
+        ReloadUserDictIfChanged();
+        if (enableLearning) ReloadLearningIfChanged();
+        ReloadCandPrefsIfChanged();
+        std::vector<CandidateItem> result;
+        result.reserve(16);
+
+        // Zero-allocation dedup (result has <=27 items, L1 linear scan beats unordered_set heap allocs!)
+        auto addCand = [&](const std::wstring& text, const std::wstring& ann, bool isUser,
+                           bool isAutoEn = false, bool isTypoFix = false, bool isLearn = false) {
+            if (text.empty()) return;
+            for (const auto& existing : result) {
+                if (existing.text == text) return;
+            }
+            result.push_back({ text, ann, isUser, isAutoEn, isTypoFix, isLearn });
+        };
+
+        // 1. User Dictionary (ALWAYS HIGHEST PRIORITY! Ranked by actual usage frequency, then newest!)
+        if (!rawAscii.empty()) {
+            auto kit = _userKeyDict.find(ToLower(rawAscii));
+            if (kit != _userKeyDict.end()) {
+                for (auto rit = kit->second.rbegin(); rit != kit->second.rend(); ++rit) {
+                    addCand(rit->text, rit->annotation, true, false, false, false);
+                }
+            }
+        }
+        auto checkUser = [&](const std::wstring& key) {
+            if (key.empty()) return;
+            auto uit = _userDict.find(key);
+            if (uit != _userDict.end()) {
+                std::vector<const CandidateItem*> ordered;
+                ordered.reserve(uit->second.size());
+                for (auto rit = uit->second.rbegin(); rit != uit->second.rend(); ++rit) {
+                    ordered.push_back(&(*rit));
+                }
+                if (enableLearning && ordered.size() > 1) {
+                    auto sit = _learningStats.find(key);
+                    if (sit != _learningStats.end()) {
+                        const auto& smap = sit->second;
+                        std::stable_sort(ordered.begin(), ordered.end(), [&](const CandidateItem* a, const CandidateItem* b) {
+                            int ca = 0, cb = 0;
+                            auto ia = smap.find(a->text); if (ia != smap.end()) ca = ia->second.count;
+                            auto ib = smap.find(b->text); if (ib != smap.end()) cb = ib->second.count;
+                            return ca > cb;
+                        });
+                    }
+                }
+                for (const CandidateItem* item : ordered) {
+                    addCand(item->text, item->annotation, true, false, false, false);
+                }
+            }
+        };
+        checkUser(reading);
+        if (rawAscii != reading) checkUser(rawAscii);
+
+        // 1.02. Prefix User Dictionary match inside clauses/sentences (e.g. "あでぃを" -> "Addy IMEを", "あでぃです" -> "Addy IMEです")
+        if (reading.size() >= 2 && !_userDict.empty()) {
+            size_t maxP = std::min((size_t)16, reading.size() - 1);
+            for (size_t plen = maxP; plen >= 1; --plen) {
+                std::wstring pref = reading.substr(0, plen);
+                auto uit = _userDict.find(pref);
+                if (uit != _userDict.end() && !uit->second.empty()) {
+                    std::wstring rem = reading.substr(plen);
+                    std::wstring remConv = ConvertJpSpanSmart(rem, useMsImeFallback);
+                    for (auto rit = uit->second.rbegin(); rit != uit->second.rend(); ++rit) {
+                        addCand(rit->text + remConv, rit->annotation, true, false, false, false);
+                    }
+                    break;
+                }
+            }
+        }
+        if (rawAscii.size() >= 2 && !_userKeyDict.empty()) {
+            std::wstring lowerRaw = ToLower(rawAscii);
+            size_t maxK = std::min((size_t)16, lowerRaw.size() - 1);
+            for (size_t klen = maxK; klen >= 2; --klen) {
+                auto kit = _userKeyDict.find(lowerRaw.substr(0, klen));
+                if (kit != _userKeyDict.end() && !kit->second.empty()) {
+                    std::wstring remAscii = rawAscii.substr(klen);
+                    std::wstring remKana;
+                    if (_romajiHelper.ConvertsCleanlyToKana(remAscii, remKana) && !remKana.empty()) {
+                        std::wstring remConv = ConvertJpSpanSmart(remKana, useMsImeFallback);
+                        for (auto rit = kit->second.rbegin(); rit != kit->second.rend(); ++rit) {
+                            addCand(rit->text + remConv, rit->annotation, true, false, false, false);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 1.05. Scientific Math / Radix / Unit Evaluation (e.g. "sqrt(144)="->"12", "0xFF="->"255", "10inch="->"25.4cm")
+        std::wstring mathResult;
+        std::wstring unitLabel;
+        bool isUnitOrRadix = TryEvaluateUnitOrRadix(rawAscii, mathResult, unitLabel);
+        bool isMathExpr = isUnitOrRadix || TryEvaluateMathExpr(rawAscii, mathResult);
+        if (isMathExpr) {
+            addCand(mathResult, isUnitOrRadix ? unitLabel : L"計算結果", false, false, false, false);
+            bool allIntDig = (mathResult.size() >= 4);
+            for (wchar_t c : mathResult) if (c < L'0' || c > L'9') { allIntDig = false; break; }
+            if (allIntDig) {
+                addCand(FormatWithCommas(mathResult), L"桁区切り", false, false, false, false);
+            }
+            addCand(rawAscii + mathResult, L"式＋結果", false, false, false, false);
+            addCand(rawAscii, L"数式", false, false, false, false);
+        }
+
+        // 1.1. Flexible punctuation toggle & frequent repeated-symbol shortcuts (。。。->..., ーー->――, ！！->!!, ｗｗ->ww, etc.)
+        if (reading == L"。" || reading == L".") {
+            addCand(reading, L"句点", false, false, false, false);
+            addCand(reading == L"。" ? L"." : L"。", L"切替", false, false, false, false);
+            addCand(L"．", L"全角", false, false, false, false);
+        } else if (reading == L"、" || reading == L",") {
+            addCand(reading, L"読点", false, false, false, false);
+            addCand(reading == L"、" ? L"," : L"、", L"切替", false, false, false, false);
+            addCand(L"，", L"全角", false, false, false, false);
+        } else if (reading == L"。。。" || reading == L"..." || rawAscii == L"...") {
+            addCand(L"...", L"三点", false, false, false, false);
+            addCand(L"…", L"三点リーダ", false, false, false, false);
+            addCand(L"・・・", L"記号", false, false, false, false);
+            addCand(L"。。。", L"そのまま", false, false, false, false);
+        } else if (reading == L"。。" || reading == L".." || rawAscii == L"..") {
+            addCand(L"..", L"記号", false, false, false, false);
+            addCand(L"‥", L"二点リーダ", false, false, false, false);
+            addCand(L"…", L"三点リーダ", false, false, false, false);
+            addCand(L"。。", L"そのまま", false, false, false, false);
+        } else if (reading == L"・・・" || reading == L"・・") {
+            addCand(L"…", L"三点リーダ", false, false, false, false);
+            addCand(L"...", L"三点", false, false, false, false);
+            addCand(reading, L"記号", false, false, false, false);
+        } else if (reading == L"ーー" || rawAscii == L"--") {
+            addCand(L"――", L"ダッシュ", false, false, false, false);
+            addCand(L"--", L"半角", false, false, false, false);
+            addCand(L"──", L"罫線", false, false, false, false);
+            addCand(L"ーー", L"そのまま", false, false, false, false);
+        } else if (reading == L"ーーー" || rawAscii == L"---") {
+            addCand(L"───", L"罫線", false, false, false, false);
+            addCand(L"---", L"半角", false, false, false, false);
+            addCand(L"———", L"ダッシュ", false, false, false, false);
+            addCand(L"ーーー", L"そのまま", false, false, false, false);
+        } else if (reading == L"！！" || rawAscii == L"!!") {
+            addCand(L"!!", L"半角", false, false, false, false);
+            addCand(L"！！", L"全角", false, false, false, false);
+            addCand(L"‼", L"記号", false, false, false, false);
+        } else if (reading == L"！？" || rawAscii == L"!?") {
+            addCand(L"!?", L"半角", false, false, false, false);
+            addCand(L"！？", L"全角", false, false, false, false);
+            addCand(L"⁉", L"記号", false, false, false, false);
+        } else if (reading == L"？？" || rawAscii == L"??") {
+            addCand(L"??", L"半角", false, false, false, false);
+            addCand(L"？？", L"全角", false, false, false, false);
+            addCand(L"⁇", L"記号", false, false, false, false);
+        } else if (reading == L"「」" || rawAscii == L"[]") {
+            addCand(L"「」", L"括弧", false, false, false, false);
+            addCand(L"『』", L"二重括弧", false, false, false, false);
+            addCand(L"【】", L"隅付き", false, false, false, false);
+            addCand(L"[]", L"半角", false, false, false, false);
+        } else if (rawAscii == L"ww" || reading == L"ｗｗ") {
+            addCand(L"ww", L"ネット", false, false, false, false);
+            addCand(L"笑", L"漢字", false, false, false, false);
+            addCand(L"ｗｗ", L"全角", false, false, false, false);
+        } else if (rawAscii == L"www" || reading == L"ｗｗｗ") {
+            addCand(L"www", L"ネット", false, false, false, false);
+            addCand(L"草", L"ネット", false, false, false, false);
+            addCand(L"笑", L"漢字", false, false, false, false);
+        } else if (reading == L"てんてん") {
+            addCand(L"…", L"三点リーダ", false, false, false, false);
+            addCand(L"...", L"三点", false, false, false, false);
+            addCand(L"・・・", L"記号", false, false, false, false);
+        } else if (reading == L"やじるし") {
+            addCand(L"→", L"記号", false, false, false, false);
+            addCand(L"←", L"記号", false, false, false, false);
+            addCand(L"↑", L"記号", false, false, false, false);
+            addCand(L"↓", L"記号", false, false, false, false);
+            addCand(L"⇒", L"記号", false, false, false, false);
+        } else if (reading == L"かっこ") {
+            addCand(L"（）", L"括弧", false, false, false, false);
+            addCand(L"()", L"半角", false, false, false, false);
+            addCand(L"「」", L"鉤括弧", false, false, false, false);
+            addCand(L"【】", L"隅付き", false, false, false, false);
+        }
+
+        // 1.2. Learned Conversion History (adapts to user's personal choices!)
+        if (enableLearning && !reading.empty()) {
+            auto lit = _learningDict.find(reading);
+            if (lit != _learningDict.end()) {
+                for (auto rit = lit->second.rbegin(); rit != lit->second.rend(); ++rit) {
+                    addCand(*rit, L"学習", false, false, false, true);
+                }
+            }
+        }
+
+        // 1.5. Single Japanese particle, typed symbols, or already-converted Kanji/Katakana stays intact as #1!
+        static const wchar_t kParticles[] = L"はがをにでとのもへやて";
+        if (reading.size() == 1 && wcschr(kParticles, reading[0]) != nullptr) {
+            addCand(reading, L"助詞", false, false, false, false);
+        } else if (!reading.empty() && IsSymbolOnly(reading)) {
+            addCand(reading, L"記号", false, false, false, false);
+        } else if (!reading.empty() && IsPureKatakanaWord(reading)) {
+            addCand(reading, L"カタカナ", false, false, false, false);
+        } else if (IsNaturalHiraganaWord(reading)) {
+            addCand(reading, L"ひらがな", false, false, false, false);
+        } else if (!reading.empty() && HasKanjiChar(reading)) {
+            bool hasHira = false;
+            for (wchar_t c : reading) {
+                if (c >= 0x3041 && c <= 0x3096) { hasHira = true; break; }
+            }
+            if (!hasHira) {
+                addCand(reading, L"そのまま", false, false, false, false);
+            }
+        }
+
+        // 2. Meltype x ATOK Joint JP+EN Mixed Sentence Lattice Conversion
+        bool addedMixed = false;
+        if (autoEnglishMix && !rawAscii.empty()) {
+            std::wstring mixedCanon, mixedExact;
+            if (TryMixedSentenceConvert(rawAscii, useMsImeFallback, mixedCanon, mixedExact)) {
+                addCand(mixedCanon, L"日英混合", false, true, false, false);
+                if (!mixedExact.empty() && mixedExact != mixedCanon) {
+                    addCand(mixedExact, L"日英 (入力まま)", false, true, false, false);
+                }
+                addedMixed = true;
+            }
+        }
+
+        // 2.02. Mixed Half-Width Digit + Japanese Conversion (e.g. "1がつ"->"1月", "2026ねん"->"2026年", "きょうは3じ"->"今日は3時")
+        bool addedDigitJp = false;
+        if (!isMathExpr && !addedMixed && !reading.empty()) {
+            std::wstring digitJpText;
+            if (TryConvertMixedDigitJapanese(reading, useMsImeFallback, digitJpText)) {
+                addCand(digitJpText, L"数字＋漢字", false, false, false, false);
+                addedDigitJp = true;
+            }
+        }
+
+        // 2.05. Pure ASCII version / numeric-alphanumeric tokens (e.g. v1.0.2, 0.9.1, 3.14, 192.168.1.1)
+        // ALWAYS keep exact half-width ASCII as #1 candidate (skip when reading has Hiragana like "1がつ" or math expr!)
+        bool readingHasKana = false;
+        for (wchar_t c : reading) {
+            if (c >= 0x3041 && c <= 0x3096) { readingHasKana = true; break; }
+        }
+        if (!isMathExpr && !addedMixed && !addedDigitJp && !readingHasKana && !rawAscii.empty()) {
+            bool hasDigit = false;
+            bool allSafeAscii = true;
+            for (wchar_t c : rawAscii) {
+                if (c >= L'0' && c <= L'9') {
+                    hasDigit = true;
+                } else if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+                             c == L'.' || c == L',' || c == L'-' || c == L'_' || c == L'/' || c == L':')) {
+                    allSafeAscii = false;
+                    break;
+                }
+            }
+            if (hasDigit && allSafeAscii) {
+                addCand(rawAscii, L"半角英数", false, true, false, false);
+            }
+        }
+
+        // 3. Standalone Auto English Detection
+        bool isEn = autoEnglishMix && !addedMixed && IsLikelyEnglish(rawAscii);
+        if (isEn) {
+            addCand(rawAscii, L"英語 (自動)", false, true, false, false);
+        }
+
+        // 3.5. Early Typo Auto-Correct when romaji had garbled leftover ASCII (e.g. nhiongo, argiatou, yoroskiu)!
+        bool hasLeftoverAscii = false;
+        for (wchar_t c : reading) {
+            if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z')) { hasLeftoverAscii = true; break; }
+        }
+        if (autoCorrectTypo && !isEn && !addedMixed && hasLeftoverAscii && rawAscii.size() >= 3) {
+            AddTypoCorrections(reading, rawAscii, addCand, 3);
+        }
+
+        // 3.8. Disambiguate [stem + particle] clauses (e.g. きょうは->今日は before 教派, わたしは->私は before わたしは)
+        bool hasParticleEnd = (reading.size() >= 3 && !isEn && !addedMixed && !hasLeftoverAscii &&
+                               wcschr(L"はがをにでとのもへ", reading.back()) != nullptr);
+        std::wstring viterbiSentence;
+        bool viterbiRan = false;
+        bool viterbiHasUserOrLearn = false;
+        bool viterbiPrefersHiragana = false;
+        // v1.2.0-pre.13: the plain whole-reading Viterbi lattice (no N-best penalties) is identical for 3.8 / 4.05 / 4.2,
+        // so decode it at most ONCE per Convert() call instead of up to 3 times.
+        bool plainVitDone = false, plainVitOk = false;
+        std::vector<ViterbiNode> plainVitPath;
+        auto plainViterbi = [&]() -> const std::vector<ViterbiNode>* {
+            if (!plainVitDone) {
+                plainVitDone = true;
+                plainVitOk = ViterbiDecode(reading, plainVitPath, false, enableLearning);
+            }
+            return plainVitOk ? &plainVitPath : nullptr;
+        };
+        if (hasParticleEnd) {
+            const auto* pv = plainViterbi();
+            if (pv && pv->size() >= 2) {
+                const auto& vpath = *pv;
+                viterbiRan = true;
+                for (const auto& nd : vpath) {
+                    if (nd.kind == 1) viterbiHasUserOrLearn = true;
+                    viterbiSentence += nd.surface;
+                }
+                if (viterbiSentence == reading) {
+                    viterbiPrefersHiragana = true;
+                } else if (!viterbiSentence.empty() && viterbiSentence.back() == reading.back()) {
+                    addCand(viterbiSentence, viterbiHasUserOrLearn ? L"文脈変換" : L"文節", viterbiHasUserOrLearn, false, false, false);
+                }
+            }
+        }
+
+        // 4. Zero-Copy Memory-Mapped Binary System Dictionary (addy_dict.bin)
+        int effectiveMax = std::max(maxCandidates * 9, 81); // Support 27+ candidates (up to 9 pages x 9 = 81 candidates!)
+        const AddyTrending::TrendingEntry* ambigTrending = nullptr;
+        bool exactTrending = false;
+        if (!isEn && !addedMixed && !reading.empty()) {
+            if (const auto* te = AddyTrending::Find(reading)) {
+                if (!te->ambiguous) {
+                    exactTrending = true;
+                    addCand(te->primary, L"流行・ネット", false, false, false, false);
+                    if (te->secondary && te->secondary[0] != L'\0') {
+                        addCand(te->secondary, L"流行・ネット", false, false, false, false);
+                    }
+                } else {
+                    // Ambiguous short abbr / multi-meaning word: keep general word #1, insert slang at #2/#3!
+                    ambigTrending = te;
+                }
+            }
+        }
+        // 4.00. Personal Bigram Sequence Learning (prevContext + reading -> learned surface!)
+        if (enableLearning && !prevContext.empty() && !isEn && !addedMixed && !reading.empty()) {
+            auto bit = _bigramLearn.find(prevContext);
+            if (bit != _bigramLearn.end()) {
+                auto rit = bit->second.find(reading);
+                if (rit != bit->second.end() && !rit->second.empty()) {
+                    addCand(rit->second, L"連想学習", false, false, false, true);
+                }
+            }
+        }
+        // 4.01. Preceding-Context Homophone Disambiguation & Pre-Trained Statistical Bigram LM (addy_lm.bin)
+        if (!prevContext.empty() && !isEn && !addedMixed && !reading.empty()) {
+            std::wstring ctxSurf;
+            if (LookupContextualHomophone(prevContext, reading, ctxSurf)) {
+                addCand(ctxSurf, L"文脈", false, false, false, false);
+            } else if (_mappedLm.IsOpen()) {
+                int biBonus = 0;
+                std::wstring lmKey;
+                if (_mappedLm.LookupBigram(prevContext, reading, ctxSurf, biBonus, lmKey)) {
+                    addCand(ctxSurf, L"事前学習", false, false, false, true);
+                }
+            }
+        }
+        // 4.015. Core Pre-Trained Everyday Unigram LM (blocks forced ateji & forced Katakana on standalone words!)
+        bool isCoreLmWord = false;
+        if (!isEn && !addedMixed && _mappedLm.IsOpen() && !reading.empty()) {
+            std::wstring lmSurf;
+            int lmBias = 0, lmPos = 2;
+            if (_mappedLm.LookupUnigram(reading, lmSurf, lmBias, lmPos) && lmBias <= -200) {
+                addCand(lmSurf, L"", false, false, false, false);
+                isCoreLmWord = true;
+            }
+        }
+        // 4.02. Zero-Copy Memory-Mapped YouTuber / VTuber / Net Slang (addy_net.bin) & Practical Domain (addy_extra.bin)
+        std::vector<MappedCandEntry> deferredNetCands;
+        bool exactNetHit = false;
+        std::wstring freqOverrideCheck;
+        bool isEverydayOverride = (!isEn && !addedMixed && LookupFrequentTopOverride(reading, freqOverrideCheck));
+        if (!isEn && !addedMixed && _mappedNet.IsOpen() && !reading.empty()) {
+            std::vector<MappedCandEntry> netCands;
+            if (_mappedNet.Lookup(reading, netCands, 6) && !netCands.empty()) {
+                if (reading.size() >= 3 && !ambigTrending && !isEverydayOverride && !isCoreLmWord && !IsNaturalHiraganaWord(reading)) {
+                    exactNetHit = true;
+                    for (const auto& nc : netCands) {
+                        addCand(nc.text, nc.annotation.empty() ? L"ネット・動画" : nc.annotation, false, false, false, false);
+                    }
+                } else {
+                    deferredNetCands = std::move(netCands);
+                }
+            }
+        }
+        if (!isEn && !addedMixed && _mappedExtra.IsOpen() && !reading.empty()) {
+            std::vector<MappedCandEntry> exCands;
+            if (_mappedExtra.Lookup(reading, exCands, 6) && !exCands.empty()) {
+                if (reading.size() >= 3 && !ambigTrending && !isEverydayOverride && !isCoreLmWord && !IsNaturalHiraganaWord(reading)) {
+                    exactNetHit = true;
+                    for (const auto& ec : exCands) {
+                        addCand(ec.text, ec.annotation.empty() ? L"実用・専門" : ec.annotation, false, false, false, false);
+                    }
+                } else {
+                    for (auto& ec : exCands) deferredNetCands.push_back(std::move(ec));
+                }
+            }
+        }
+        // 4.05. Unambiguous trending / net-dict / extra-dict prefix + suffix/verb disambiguation
+        if (!exactTrending && !exactNetHit && !ambigTrending && !isEn && !addedMixed && !hasLeftoverAscii && reading.size() >= 4) {
+            bool hasTrendingPrefix = false;
+            size_t maxP = std::min((size_t)16, reading.size() - 1);
+            for (size_t plen = maxP; plen >= 3; --plen) {
+                std::wstring_view psv(reading.data(), plen);
+                const auto* pte = AddyTrending::Find(psv);
+                if (pte != nullptr && !pte->ambiguous) {
+                    hasTrendingPrefix = true;
+                    break;
+                }
+                if ((pte == nullptr || !pte->ambiguous) &&
+                    ((_mappedNet.IsOpen() && _mappedNet.Contains(psv)) ||
+                     (_mappedExtra.IsOpen() && _mappedExtra.Contains(psv)))) {
+                    hasTrendingPrefix = true;
+                    break;
+                }
+            }
+            if (hasTrendingPrefix) {
+                const auto* tpv = plainViterbi();
+                if (tpv && tpv->size() >= 2) {
+                    const auto& tvpath = *tpv;
+                    std::wstring tvSent;
+                    for (const auto& nd : tvpath) tvSent += nd.surface;
+                    if (!tvSent.empty() && tvSent != reading) {
+                        addCand(tvSent, L"流行・文脈", false, false, false, false);
+                    }
+                }
+            }
+        }
+        std::wstring freqTop;
+        if (!isEn && !addedMixed && LookupFrequentPhrase(reading, freqTop)) {
+            addCand(freqTop, L"慣用句", false, false, false, false);
+        }
+        if (isEverydayOverride && !freqOverrideCheck.empty()) {
+            addCand(freqOverrideCheck, L"", false, false, false, false);
+        }
+        bool foundInSystem = exactNetHit;
+        const bool readingHasDigit = ContainsAnyDigit(reading);
+        if (_mappedJp.IsOpen() && !reading.empty()) {
+            std::vector<MappedCandEntry> mc;
+            if (_mappedJp.Lookup(reading, mc, (size_t)effectiveMax)) {
+                foundInSystem = true;
+                // Re-rank system candidates by everyday real-life usage frequency (NOT raw dictionary addition order!)
+                std::stable_sort(mc.begin(), mc.end(), [&](const MappedCandEntry& a, const MappedCandEntry& b) {
+                    return EverydayCandidateRankScore(reading, a.text, a.annotation, readingHasDigit)
+                         < EverydayCandidateRankScore(reading, b.text, b.annotation, readingHasDigit);
+                });
+                bool insertedAmbig = false;
+                for (size_t mi = 0; mi < mc.size(); ++mi) {
+                    addCand(mc[mi].text, mc[mi].annotation, false, false, false, false);
+                    if (!insertedAmbig) {
+                        if (ambigTrending) {
+                            addCand(ambigTrending->primary, L"流行・略語", false, false, false, false);
+                            if (ambigTrending->secondary && ambigTrending->secondary[0] != L'\0') {
+                                addCand(ambigTrending->secondary, L"流行・略語", false, false, false, false);
+                            }
+                            ambigTrending = nullptr;
+                        }
+                        if (!deferredNetCands.empty()) {
+                            for (const auto& nc : deferredNetCands) {
+                                addCand(nc.text, nc.annotation.empty() ? L"ネット・動画" : nc.annotation, false, false, false, false);
+                            }
+                            deferredNetCands.clear();
+                        }
+                        if (enableDynamicConvert) {
+                            AddDynamicConversions(reading, rawAscii, addCand);
+                            AddSemanticEmojiAndSymbols(reading, addCand);
+                            AddKatakanaEnglishSuggestions(reading, addCand);
+                        }
+                        insertedAmbig = true;
+                    }
+                }
+            }
+        } else {
+            auto sit = _systemDict.find(reading);
+            if (sit != _systemDict.end()) {
+                foundInSystem = true;
+                for (const auto& item : sit->second) {
+                    addCand(item.text, item.annotation, false, false, false, false);
+                }
+            }
+        }
+        if (ambigTrending) {
+            addCand(ambigTrending->primary, L"流行・略語", false, false, false, false);
+            if (ambigTrending->secondary && ambigTrending->secondary[0] != L'\0') {
+                addCand(ambigTrending->secondary, L"流行・略語", false, false, false, false);
+            }
+        }
+        if (!deferredNetCands.empty()) {
+            for (const auto& nc : deferredNetCands) {
+                addCand(nc.text, nc.annotation.empty() ? L"ネット・動画" : nc.annotation, false, false, false, false);
+            }
+            deferredNetCands.clear();
+        }
+        if (enableDynamicConvert && !foundInSystem) {
+            AddDynamicConversions(reading, rawAscii, addCand);
+            AddKatakanaEnglishSuggestions(reading, addCand);
+        }
+
+        // 4.2. Mozc-style Viterbi DP Whole-Sentence Lattice Conversion (with 3-Best N-Best alternatives!)
+        // Honors UserDict & Learning words INSIDE multi-clause sentences (something MS-IME alone cannot do!)
+        std::wstring viterbiSentence2;
+        std::wstring viterbiSentence3;
+        if (!viterbiRan && !foundInSystem && !isEn && !addedMixed && !hasLeftoverAscii && reading.size() >= 2) {
+            const auto* pv = plainViterbi();
+            if (pv && !pv->empty()) {
+                const auto& vpath = *pv;
+                viterbiRan = true;
+                std::unordered_set<std::wstring> topContentSurfs;
+                for (const auto& nd : vpath) {
+                    if (nd.kind == 1) viterbiHasUserOrLearn = true;
+                    if (nd.kind == 2 && nd.reading.size() >= 2) topContentSurfs.insert(nd.surface);
+                    viterbiSentence += nd.surface;
+                }
+                if (viterbiSentence == reading) {
+                    viterbiPrefersHiragana = true;
+                } else if (viterbiHasUserOrLearn && !viterbiSentence.empty()) {
+                    addCand(viterbiSentence, L"文脈変換", true, false, false, false);
+                }
+                // Compute 2nd-best & 3rd-best distinct Viterbi sentence alternatives when sentence has >= 4 chars
+                if (reading.size() >= 4 && !topContentSurfs.empty()) {
+                    std::vector<ViterbiNode> vpath2;
+                    if (ViterbiDecode(reading, vpath2, false, enableLearning, &topContentSurfs) && !vpath2.empty()) {
+                        for (const auto& nd : vpath2) {
+                            viterbiSentence2 += nd.surface;
+                            if (nd.kind == 2 && nd.reading.size() >= 2) topContentSurfs.insert(nd.surface);
+                        }
+                        if (viterbiSentence2 == viterbiSentence || viterbiSentence2 == reading) {
+                            viterbiSentence2.clear();
+                        } else if (reading.size() >= 6) {
+                            std::vector<ViterbiNode> vpath3;
+                            if (ViterbiDecode(reading, vpath3, false, enableLearning, &topContentSurfs) && !vpath3.empty()) {
+                                for (const auto& nd : vpath3) viterbiSentence3 += nd.surface;
+                                if (viterbiSentence3 == viterbiSentence || viterbiSentence3 == viterbiSentence2 || viterbiSentence3 == reading) {
+                                    viterbiSentence3.clear();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4.5. Typo Auto-Correct fallback when reading wasn't found in dictionary (e.g. にほんこ->日本語, がこう->学校)
+        if (autoCorrectTypo && !isEn && !addedMixed && !foundInSystem && !hasLeftoverAscii && reading.size() >= 2 && viterbiSentence.empty()) {
+            AddTypoCorrections(reading, rawAscii, addCand, 3);
+        }
+
+        // 5. Windows MS-IME IFELanguage fallback
+        if (useMsImeFallback && !reading.empty() && !isEn && !hasLeftoverAscii) {
+            QueryMsIme(reading, [&](const std::wstring& t, const std::wstring& a) {
+                addCand(t, a, false, false, false, false);
+            });
+        }
+
+        // 5.2. Add Viterbi DP whole-sentence candidates (#1 best + #2 N-best alternative!)
+        if (!viterbiSentence.empty() && !viterbiHasUserOrLearn && viterbiSentence != reading) {
+            addCand(viterbiSentence, L"ビタビ変換", false, false, false, false);
+        } else if (viterbiPrefersHiragana && result.empty()) {
+            addCand(reading, L"ひらがな", false, false, false, false);
+        }
+        if (!viterbiSentence2.empty()) {
+            addCand(viterbiSentence2, L"別候補", false, false, false, false);
+        }
+        if (!viterbiSentence3.empty()) {
+            addCand(viterbiSentence3, L"別候補", false, false, false, false);
+        }
+
+        // 5.5. Secondary typo corrections if Viterbi ran on a typo-like reading with unknown chars
+        if (autoCorrectTypo && !isEn && !addedMixed && !foundInSystem && !hasLeftoverAscii && reading.size() >= 2 && !viterbiSentence.empty()) {
+            AddTypoCorrections(reading, rawAscii, addCand, 2);
+        }
+
+        // 5.55. Real-Time Predictive Completion (UserDict -> Learning -> Everyday Phrases -> Net Dict)
+        if (enablePrediction && !isMathExpr && !isEn && !addedMixed && !hasLeftoverAscii && reading.size() >= 2 && reading.size() <= 10) {
+            AddPredictiveCandidates(reading, enableLearning, addCand, 4);
+        }
+
+        // 5.6. Prefix / Related / Non-standalone reading completion (only when we still have few candidates!)
+        int prefixTarget = std::min(maxCandidates, 6);
+        if (_mappedJp.IsOpen() && !isMathExpr && !isEn && !reading.empty() && reading.size() >= 2 && (int)result.size() < prefixTarget) {
+            std::vector<MappedCandEntry> prefCands;
+            if (_mappedJp.LookupPrefix(reading, prefCands, (size_t)(prefixTarget - result.size()))) {
+                for (const auto& item : prefCands) {
+                    if (!readingHasDigit && ContainsAnyDigit(item.text)) continue; // Never inject mysterious numbers via prefix!
+                    addCand(item.text, item.annotation, false, false, false, false);
+                }
+            }
+        }
+
+        // 6. Hiragana & Katakana fallbacks (NEVER promote raw Katakana to #1 when no Kanji match existed!)
+        if (!reading.empty()) {
+            std::wstring kata = RomajiConverter::HiraganaToKatakana(reading);
+            if (result.empty()) {
+                addCand(reading, L"ひらがな", false, false, false, false);
+                if (kata != reading) {
+                    addCand(kata, L"カタカナ", false, false, false, false);
+                }
+            } else {
+                if (kata != reading) {
+                    addCand(kata, L"カタカナ", false, false, false, false);
+                }
+                addCand(reading, L"ひらがな", false, false, false, false);
+            }
+        }
+
+        // 7. Direct ASCII fallback
+        if (!rawAscii.empty() && rawAscii != reading) {
+            addCand(rawAscii, L"英字", false, false, false, false);
+        }
+
+        // 7.5. pre.13 sim: clause-level #1 sanity pass (never overrides user dictionary / personal learning)
+        PolishTopCandidate(reading, prevContext, result, useMsImeFallback);
+        // 7.6. v1.2.4: everyday notation of the #1 candidate (never overrides user dictionary / personal learning)
+        ApplyNotationPrefs(reading, result);
+        // 7.7. v1.2.7: notation rules conditioned on the neighbouring kana (ADDY_TUNE nota127=0 turns them off)
+        ApplyNotationGrammar127(reading, prevContext, result);
+
+        // 8. Apply user right-click candidate priority preferences (Pin Top / Demote Bottom / Hide)
+        if (!_candPrefs.empty() && !reading.empty()) {
+            auto pit = _candPrefs.find(reading);
+            if (pit != _candPrefs.end() && !pit->second.empty()) {
+                const auto& pmap = pit->second;
+                std::vector<CandidateItem> pinned;
+                std::vector<CandidateItem> normal;
+                std::vector<CandidateItem> demoted;
+                for (auto& item : result) {
+                    auto it = pmap.find(item.text);
+                    if (it != pmap.end()) {
+                        if (it->second == -2) {
+                            continue; // Hidden!
+                        } else if (it->second > 0) {
+                            if (item.annotation.empty()) item.annotation = L"固定";
+                            pinned.push_back(std::move(item));
+                            continue;
+                        } else if (it->second == -1) {
+                            if (item.annotation.empty()) item.annotation = L"降格";
+                            demoted.push_back(std::move(item));
+                            continue;
+                        }
+                    }
+                    normal.push_back(std::move(item));
+                }
+                std::vector<CandidateItem> reordered;
+                reordered.reserve(pinned.size() + normal.size() + demoted.size());
+                for (auto& x : pinned) reordered.push_back(std::move(x));
+                for (auto& x : normal) reordered.push_back(std::move(x));
+                for (auto& x : demoted) reordered.push_back(std::move(x));
+                if (!reordered.empty()) {
+                    result = std::move(reordered);
+                }
+            }
+        }
+
+        if ((int)result.size() > effectiveMax) {
+            result.resize(effectiveMax);
+        }
+        return result;
+    }
+
+    // Right-click candidate preference adjustment:
+    // action == 1: Pin to top, action == -1: Demote to bottom, action == -2: Hide, action == 0: Reset reading prefs
+    void AdjustCandidatePref(const std::wstring& reading, const std::wstring& surface, int action) {
+        if (reading.empty()) return;
+        ReloadCandPrefsIfChanged();
+        if (action == 0) {
+            _candPrefs.erase(reading);
+            _learningDict.erase(reading);
+            _learningStats.erase(reading);
+        } else if (!surface.empty()) {
+            if (action == 1) {
+                // Demote any previously pinned item for this reading so the newly pinned one is #1
+                auto& pmap = _candPrefs[reading];
+                for (auto it = pmap.begin(); it != pmap.end(); ) {
+                    if (it->second > 0 && it->first != surface) it = pmap.erase(it);
+                    else ++it;
+                }
+                pmap[surface] = 1;
+            } else if (action == -1 || action == -2) {
+                _candPrefs[reading][surface] = action;
+                // Remove from in-memory learning if previously learned
+                auto lit = _learningDict.find(reading);
+                if (lit != _learningDict.end()) {
+                    auto& vec = lit->second;
+                    vec.erase(std::remove(vec.begin(), vec.end(), surface), vec.end());
+                }
+            }
+        }
+        SaveCandPrefs();
+    }
+
+    size_t GetTotalBuiltInWordCount() const {
+        if (_mappedJp.IsOpen() || _mappedEn.IsOpen() || _mappedNet.IsOpen() || _mappedExtra.IsOpen()) {
+            return (size_t)_mappedJp.TotalEntries() + (size_t)_mappedEn.WordCount() +
+                   (size_t)_mappedNet.TotalEntries() + (size_t)_mappedExtra.TotalEntries();
+        }
+        size_t total = _englishWords.size();
+        for (const auto& kv : _systemDict) total += kv.second.size();
+        return total;
+    }
+
+private:
+    MappedJpDict _mappedJp;
+    MappedEnDict _mappedEn;
+    MappedJpDict _mappedNet;
+    MappedJpDict _mappedExtra;
+    MappedLmDict _mappedLm;
+    MappedStatDict _mappedStat;
+    std::unordered_map<std::wstring, std::vector<CandidateItem>> _userDict;
+    std::unordered_map<std::wstring, std::vector<CandidateItem>> _userKeyDict;
+    std::unordered_map<std::wstring, std::unordered_map<std::wstring, LearningStat>> _learningStats;
+    std::unordered_map<std::wstring, std::vector<std::wstring>> _learningDict;
+    std::unordered_map<std::wstring, std::unordered_map<std::wstring, std::wstring>> _bigramLearn;
+    std::unordered_map<std::wstring, std::vector<CandidateItem>> _systemDict;
+    std::unordered_map<std::wstring, std::unordered_map<std::wstring, int>> _candPrefs;
+    std::unordered_set<std::wstring> _englishWords;
+    RomajiConverter _romajiHelper;
+    FILETIME _lastDictWrite = {};
+    FILETIME _lastLearnWrite = {};
+    FILETIME _lastBigramWrite = {};
+    FILETIME _lastPrefWrite = {};
+    ULONGLONG _lastUserCheckTick = 0;
+    ULONGLONG _lastLearnCheckTick = 0;
+    ULONGLONG _lastPrefCheckTick = 0;
+    std::unordered_map<std::wstring, std::vector<std::wstring>> _msImeCache;
+    // pre.13 sim: per-clause surfaces of MS-IME's WHOLE-sentence conversion from the latest SegmentIntoClauses()
+    // (sentence context that a per-clause lookup cannot see: 髪を/庭の/定時で/来期の/気にしないで).
+    std::vector<std::pair<std::wstring, std::wstring>> _clauseHints;
+    std::vector<std::wstring> _clauseList; // the clause split of the same sentence (for "is this the last clause")
+    ULONGLONG _clauseHintsTick = 0; // hints expire so a later, unrelated conversion never sees them
+    // v1.2.4: the clauses of the latest SegmentIntoClauses() that hold a Kana numeral phrase (ApplyNumberPhrases):
+    // their sentence hint is final, no collocation / grammar rule replaces it.
+    std::unordered_set<std::wstring> _numClauses;
+    // High-water mark of every reading key ever inserted into _userDict / _learningDict / _bigramLearn
+    // (monotonic, so Viterbi common-prefix pruning never cuts a user/learned word, even after reloads).
+    size_t _maxDynKeyLen = 0;
+    void NoteDynKeyLen(size_t len) { if (len > _maxDynKeyLen) _maxDynKeyLen = len; }
+    bool _systemDictLoaded = false;
+    IAddyFELanguage* _feLang = nullptr;
+    bool _feLangAttempted = false;
+
+    template<typename Fn>
+    void AddTypoCorrections(const std::wstring& reading, const std::wstring& rawAscii, Fn&& addCand, int maxFixes) {
+        int added = 0;
+        std::unordered_set<std::wstring> triedKana;
+        triedKana.insert(reading);
+
+        auto tryKana = [&](const std::wstring& candKana) -> bool {
+            if (added >= maxFixes || candKana.empty()) return false;
+            if (!triedKana.insert(candKana).second) return false;
+            std::wstring top;
+            if (LookupFrequentTopOverride(candKana, top) && !top.empty()) {
+                addCand(top, L"自動補正", false, false, true, false);
+                ++added;
+                return true;
+            }
+            if (_mappedJp.IsOpen() && _mappedJp.LookupTop(candKana, top) && !top.empty()) {
+                addCand(top, L"自動補正", false, false, true, false);
+                ++added;
+                return true;
+            }
+            auto sit = _systemDict.find(candKana);
+            if (sit != _systemDict.end() && !sit->second.empty()) {
+                addCand(sit->second[0].text, L"自動補正", false, false, true, false);
+                ++added;
+                return true;
+            }
+            return false;
+        };
+
+        std::wstring lower = ToLower(rawAscii);
+
+        // A. Romaji-level typo fixes (transposition, extra duplicate char, missing 'n' for ん)
+        if (lower.size() >= 3 && lower.size() <= 24) {
+            // A1. Adjacent 2-char swap (e.g. nhiongo->nihongo, argiatou->arigatou, yoroskiu->yorosiku)
+            for (size_t i = 0; i + 1 < lower.size() && added < maxFixes; ++i) {
+                if (lower[i] == lower[i + 1]) continue;
+                std::wstring sw = lower;
+                std::swap(sw[i], sw[i + 1]);
+                std::wstring k;
+                if (_romajiHelper.ConvertsCleanlyToKana(sw, k)) {
+                    tryKana(k);
+                }
+            }
+            // A2. Delete 1 extra mistyped/doubled char (e.g. nnihongo->nihongo, arigattou->arigatou)
+            for (size_t i = 0; i < lower.size() && added < maxFixes; ++i) {
+                std::wstring del = lower.substr(0, i) + lower.substr(i + 1);
+                std::wstring k;
+                if (_romajiHelper.ConvertsCleanlyToKana(del, k)) {
+                    tryKana(k);
+                }
+            }
+            // A3. Insert missing 'n' or 'nn' after 'n' (e.g. konitiha -> konnnitiha -> こんにちは)
+            for (size_t i = 0; i < lower.size() && added < maxFixes; ++i) {
+                if (lower[i] == L'n') {
+                    std::wstring ins2 = lower.substr(0, i + 1) + L"nn" + lower.substr(i + 1);
+                    std::wstring k2;
+                    if (_romajiHelper.ConvertsCleanlyToKana(ins2, k2)) {
+                        tryKana(k2);
+                    }
+                    std::wstring ins = lower.substr(0, i + 1) + L"n" + lower.substr(i + 1);
+                    std::wstring k;
+                    if (_romajiHelper.ConvertsCleanlyToKana(ins, k)) {
+                        tryKana(k);
+                    }
+                }
+            }
+            // A4. QWERTY adjacent-key fat-finger substitution (e.g. nihongp->nihongo, ohayiu->おはよう, arigari->ありがとう)
+            if (added < maxFixes && lower.size() >= 4 && lower.size() <= 16) {
+                static const wchar_t* kQwertyAdj[26] = {
+                    L"sqw",  // a
+                    L"vng",  // b
+                    L"xvd",  // c
+                    L"sfec", // d
+                    L"wrd",  // e
+                    L"dgcr", // f
+                    L"fhtv", // g
+                    L"gjyn", // h
+                    L"uok",  // i
+                    L"hkum", // j
+                    L"jli",  // k
+                    L"ko",   // l
+                    L"nj",   // m
+                    L"bmh",  // n
+                    L"ipl",  // o
+                    L"ol",   // p
+                    L"wa",   // q
+                    L"etf",  // r
+                    L"adw",  // s
+                    L"ryg",  // t
+                    L"yij",  // u
+                    L"cbf",  // v
+                    L"qes",  // w
+                    L"zcd",  // x
+                    L"tuh",  // y
+                    L"xs"    // z
+                };
+                for (size_t i = 0; i < lower.size() && added < maxFixes; ++i) {
+                    wchar_t c = lower[i];
+                    if (c < L'a' || c > L'z') continue;
+                    const wchar_t* adj = kQwertyAdj[c - L'a'];
+                    for (const wchar_t* p = adj; *p && added < maxFixes; ++p) {
+                        std::wstring mod = lower;
+                        mod[i] = *p;
+                        std::wstring k;
+                        if (_romajiHelper.ConvertsCleanlyToKana(mod, k) && k.size() >= 2) {
+                            tryKana(k);
+                        }
+                    }
+                }
+            }
+        }
+
+        // B. Hiragana-level dakuten/handakuten & sokuon fixes (e.g. にほんこ->にほんご, てんぎ->てんき, がこう->がっこう)
+        if (added < maxFixes && reading.size() >= 2 && reading.size() <= 16) {
+            struct KanaGroup { const wchar_t* chars; };
+            static const KanaGroup kGroups[] = {
+                { L"かが" }, { L"きぎ" }, { L"くぐ" }, { L"けげ" }, { L"こご" },
+                { L"さざ" }, { L"しじ" }, { L"すず" }, { L"せぜ" }, { L"そぞ" },
+                { L"ただ" }, { L"ちぢ" }, { L"つづっ" }, { L"てで" }, { L"とど" },
+                { L"はばぱ" }, { L"ひびぴ" }, { L"ふぶぷ" }, { L"へべぺ" }, { L"ほぼぽ" }
+            };
+            for (size_t i = 0; i < reading.size() && added < maxFixes; ++i) {
+                wchar_t ch = reading[i];
+                for (const auto& grp : kGroups) {
+                    if (wcschr(grp.chars, ch) != nullptr) {
+                        for (const wchar_t* q = grp.chars; *q && added < maxFixes; ++q) {
+                            if (*q == ch) continue;
+                            std::wstring mod = reading;
+                            mod[i] = *q;
+                            tryKana(mod);
+                        }
+                        break;
+                    }
+                }
+            }
+            // B2. Missing sokuon 'っ' insertion (e.g. がこう -> がっこう)
+            for (size_t i = 1; i < reading.size() && added < maxFixes; ++i) {
+                std::wstring mod = reading.substr(0, i) + L"っ" + reading.substr(i);
+                tryKana(mod);
+            }
+        }
+    }
+
+    void ReloadBigramLearningIfChanged() {
+        std::wstring bpath = SettingsManager::GetBigramLearningPath();
+        WIN32_FILE_ATTRIBUTE_DATA fad = {};
+        if (!GetFileAttributesExW(bpath.c_str(), GetFileExInfoStandard, &fad)) {
+            _bigramLearn.clear();
+            _lastBigramWrite = {};
+            return;
+        }
+        if (fad.ftLastWriteTime.dwLowDateTime == _lastBigramWrite.dwLowDateTime &&
+            fad.ftLastWriteTime.dwHighDateTime == _lastBigramWrite.dwHighDateTime) return;
+        _lastBigramWrite = fad.ftLastWriteTime;
+
+        HANDLE hFile = CreateFileW(bpath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) return;
+        DWORD size = GetFileSize(hFile, nullptr);
+        if (size == INVALID_FILE_SIZE || size > 4 * 1024 * 1024) { CloseHandle(hFile); return; }
+        std::string utf8(size, '\0');
+        DWORD readBytes = 0;
+        ReadFile(hFile, &utf8[0], size, &readBytes, nullptr);
+        CloseHandle(hFile);
+
+        _bigramLearn.clear();
+        std::wstring content = SettingsManager::Utf8ToWide(utf8);
+        const wchar_t* p = content.c_str();
+        const wchar_t* end = p + content.size();
+        while (p < end) {
+            const wchar_t* lineEnd = p;
+            while (lineEnd < end && *lineEnd != L'\n') ++lineEnd;
+            const wchar_t* trimEnd = lineEnd;
+            if (trimEnd > p && *(trimEnd - 1) == L'\r') --trimEnd;
+            if (trimEnd > p && *p != L'#') {
+                std::vector<std::wstring> cols;
+                const wchar_t* cur = p;
+                while (cur <= trimEnd) {
+                    const wchar_t* tab = cur;
+                    while (tab < trimEnd && *tab != L'\t') ++tab;
+                    cols.emplace_back(cur, tab - cur);
+                    if (tab == trimEnd) break;
+                    cur = tab + 1;
+                }
+                if (cols.size() >= 3 && !cols[0].empty() && !cols[1].empty() && !cols[2].empty()) {
+                    NoteDynKeyLen(cols[1].size());
+                    _bigramLearn[cols[0]][cols[1]] = cols[2];
+                }
+            }
+            p = (lineEnd < end) ? (lineEnd + 1) : end;
+        }
+    }
+
+    void ReloadLearningIfChanged() {
+        ULONGLONG nowTick = GetTickCount64();
+        if (_lastLearnCheckTick != 0 && (nowTick - _lastLearnCheckTick) < 500) return;
+        _lastLearnCheckTick = nowTick;
+
+        ReloadBigramLearningIfChanged();
+
+        std::wstring path = SettingsManager::GetLearningPath();
+        WIN32_FILE_ATTRIBUTE_DATA fad = {};
+        if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+            _learningDict.clear();
+            _lastLearnWrite = {};
+            return;
+        }
+        if (fad.ftLastWriteTime.dwLowDateTime == _lastLearnWrite.dwLowDateTime &&
+            fad.ftLastWriteTime.dwHighDateTime == _lastLearnWrite.dwHighDateTime) return;
+        _lastLearnWrite = fad.ftLastWriteTime;
+
+        HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) return;
+        DWORD size = GetFileSize(hFile, nullptr);
+        if (size == INVALID_FILE_SIZE || size > 4 * 1024 * 1024) { CloseHandle(hFile); return; }
+        std::string utf8(size, '\0');
+        DWORD readBytes = 0;
+        ReadFile(hFile, &utf8[0], size, &readBytes, nullptr);
+        CloseHandle(hFile);
+
+        _learningStats.clear();
+        _learningDict.clear();
+        std::wstring content = SettingsManager::Utf8ToWide(utf8);
+        const wchar_t* p = content.c_str();
+        const wchar_t* end = p + content.size();
+        int64_t seqTs = 1;
+        while (p < end) {
+            const wchar_t* lineEnd = p;
+            while (lineEnd < end && *lineEnd != L'\n') ++lineEnd;
+            const wchar_t* trimEnd = lineEnd;
+            if (trimEnd > p && *(trimEnd - 1) == L'\r') --trimEnd;
+            if (trimEnd > p && *p != L'#') {
+                std::vector<std::wstring> cols;
+                const wchar_t* cur = p;
+                while (cur <= trimEnd) {
+                    const wchar_t* tab = cur;
+                    while (tab < trimEnd && *tab != L'\t') ++tab;
+                    cols.emplace_back(cur, tab - cur);
+                    cur = tab + 1;
+                }
+                if (cols.size() >= 2 && IsSafeToLearn(cols[0], cols[1])) {
+                    int addCount = 1;
+                    int64_t ts = seqTs++;
+                    if (cols.size() >= 3 && !cols[2].empty()) {
+                        int parsed = _wtoi(cols[2].c_str());
+                        if (parsed > 0) addCount = parsed;
+                    }
+                    if (cols.size() >= 4 && !cols[3].empty()) {
+                        int64_t parsedTs = _wcstoi64(cols[3].c_str(), nullptr, 10);
+                        if (parsedTs > 0) ts = parsedTs;
+                    }
+                    auto& st = _learningStats[cols[0]][cols[1]];
+                    st.count += addCount;
+                    if (ts > st.lastTs) st.lastTs = ts;
+                }
+            }
+            p = (lineEnd < end) ? (lineEnd + 1) : end;
+        }
+        for (const auto& kv : _learningStats) {
+            RebuildRankedLearningForReading(kv.first);
+        }
+    }
+
+    void ReloadCandPrefsIfChanged() {
+        ULONGLONG nowTick = GetTickCount64();
+        if (_lastPrefCheckTick != 0 && (nowTick - _lastPrefCheckTick) < 500) return;
+        _lastPrefCheckTick = nowTick;
+
+        std::wstring path = SettingsManager::GetCandPrefsPath();
+        WIN32_FILE_ATTRIBUTE_DATA fad = {};
+        if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+            _candPrefs.clear();
+            _lastPrefWrite = {};
+            return;
+        }
+        if (fad.ftLastWriteTime.dwLowDateTime == _lastPrefWrite.dwLowDateTime &&
+            fad.ftLastWriteTime.dwHighDateTime == _lastPrefWrite.dwHighDateTime) return;
+        _lastPrefWrite = fad.ftLastWriteTime;
+
+        HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) return;
+        DWORD size = GetFileSize(hFile, nullptr);
+        if (size == INVALID_FILE_SIZE || size > 4 * 1024 * 1024) { CloseHandle(hFile); return; }
+        std::string utf8(size, '\0');
+        DWORD readBytes = 0;
+        ReadFile(hFile, &utf8[0], size, &readBytes, nullptr);
+        CloseHandle(hFile);
+
+        _candPrefs.clear();
+        std::wstring content = SettingsManager::Utf8ToWide(utf8);
+        const wchar_t* p = content.c_str();
+        const wchar_t* end = p + content.size();
+        while (p < end) {
+            const wchar_t* lineEnd = p;
+            while (lineEnd < end && *lineEnd != L'\n') ++lineEnd;
+            const wchar_t* trimEnd = lineEnd;
+            if (trimEnd > p && *(trimEnd - 1) == L'\r') --trimEnd;
+            if (trimEnd > p && *p != L'#') {
+                std::vector<std::wstring> cols;
+                const wchar_t* cur = p;
+                while (cur <= trimEnd) {
+                    const wchar_t* tab = cur;
+                    while (tab < trimEnd && *tab != L'\t') ++tab;
+                    cols.emplace_back(cur, tab - cur);
+                    if (tab == trimEnd) break;
+                    cur = tab + 1;
+                }
+                if (cols.size() >= 3 && !cols[0].empty() && !cols[1].empty()) {
+                    int pref = _wtoi(cols[2].c_str());
+                    if (pref != 0) {
+                        _candPrefs[cols[0]][cols[1]] = pref;
+                    }
+                }
+            }
+            p = (lineEnd < end) ? (lineEnd + 1) : end;
+        }
+    }
+
+    void SaveCandPrefs() {
+        std::wstring path = SettingsManager::GetCandPrefsPath();
+        std::wstring outW = L"# Addy IME Candidate Priority Preferences (reading\\tsurface\\tpref: 1=PinTop, -1=Demote, -2=Hide)\n";
+        for (const auto& kv : _candPrefs) {
+            for (const auto& sv : kv.second) {
+                if (sv.second == 0) continue;
+                outW += kv.first + L"\t" + sv.first + L"\t" + std::to_wstring(sv.second) + L"\n";
+            }
+        }
+        std::string utf8 = SettingsManager::WideToUtf8(outW);
+        HANDLE hFile = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            WriteFile(hFile, utf8.c_str(), (DWORD)utf8.size(), &written, nullptr);
+            CloseHandle(hFile);
+            WIN32_FILE_ATTRIBUTE_DATA fad = {};
+            if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) {
+                _lastPrefWrite = fad.ftLastWriteTime;
+            }
+        }
+    }
+
+    static std::wstring ToLower(const std::wstring& s) {
+        std::wstring out;
+        out.reserve(s.size());
+        for (wchar_t c : s) {
+            if (c >= L'A' && c <= L'Z') out += (wchar_t)(c - L'A' + L'a');
+            else out += c;
+        }
+        return out;
+    }
+
+    void OpenMappedDicts(HINSTANCE hInst) {
+        std::vector<std::wstring> dirs;
+        if (hInst) {
+            wchar_t dllPath[MAX_PATH] = {};
+            if (GetModuleFileNameW(hInst, dllPath, MAX_PATH) > 0) {
+                std::wstring p(dllPath);
+                size_t pos = p.find_last_of(L"\\/");
+                if (pos != std::wstring::npos) dirs.push_back(p.substr(0, pos + 1));
+            }
+        }
+        wchar_t pf[MAX_PATH] = {};
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, 0, pf))) {
+            dirs.push_back(std::wstring(pf) + L"\\Addy IME\\");
+        }
+        for (const auto& dir : dirs) {
+            if (!_mappedJp.IsOpen()) _mappedJp.Open(dir + L"addy_dict.bin");
+            if (!_mappedEn.IsOpen()) _mappedEn.Open(dir + L"addy_en.bin");
+            if (!_mappedNet.IsOpen()) _mappedNet.Open(dir + L"addy_net.bin");
+            if (!_mappedExtra.IsOpen()) _mappedExtra.Open(dir + L"addy_extra.bin");
+            if (!_mappedLm.IsOpen()) _mappedLm.Open(dir + L"addy_lm.bin");
+            if (!_mappedStat.IsOpen()) _mappedStat.Open(dir + L"addy_stat.bin");
+            if (_mappedJp.IsOpen() && _mappedEn.IsOpen() && _mappedNet.IsOpen() && _mappedExtra.IsOpen() && _mappedLm.IsOpen()) return;
+        }
+        // Fallback to TSV if binary not present
+        if (!_mappedJp.IsOpen()) LoadSystemDict(hInst);
+        if (!_mappedEn.IsOpen()) LoadEnglishDict(hInst);
+    }
+
+    void LoadSystemDict(HINSTANCE hInst) {
+        _systemDictLoaded = true;
+        std::vector<std::wstring> paths;
+        if (hInst) {
+            wchar_t dllPath[MAX_PATH] = {};
+            if (GetModuleFileNameW(hInst, dllPath, MAX_PATH) > 0) {
+                std::wstring p(dllPath);
+                size_t pos = p.find_last_of(L"\\/");
+                if (pos != std::wstring::npos) {
+                    paths.push_back(p.substr(0, pos + 1) + L"system_dict.tsv");
+                }
+            }
+        }
+        wchar_t pf[MAX_PATH] = {};
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, 0, pf))) {
+            paths.push_back(std::wstring(pf) + L"\\Addy IME\\system_dict.tsv");
+        }
+        for (const auto& path : paths) {
+            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                LoadTsvDictFile(path, _systemDict, false);
+                return;
+            }
+        }
+    }
+
+    void LoadEnglishDict(HINSTANCE hInst) {
+        std::vector<std::wstring> paths;
+        if (hInst) {
+            wchar_t dllPath[MAX_PATH] = {};
+            if (GetModuleFileNameW(hInst, dllPath, MAX_PATH) > 0) {
+                std::wstring p(dllPath);
+                size_t pos = p.find_last_of(L"\\/");
+                if (pos != std::wstring::npos) {
+                    paths.push_back(p.substr(0, pos + 1) + L"english_dict.tsv");
+                }
+            }
+        }
+        wchar_t pf[MAX_PATH] = {};
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, 0, pf))) {
+            paths.push_back(std::wstring(pf) + L"\\Addy IME\\english_dict.tsv");
+        }
+        for (const auto& path : paths) {
+            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                LoadEnglishFile(path);
+                return;
+            }
+        }
+    }
+
+    void LoadEnglishFile(const std::wstring& path) {
+        HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) return;
+        DWORD size = GetFileSize(hFile, nullptr);
+        if (size == INVALID_FILE_SIZE || size > 64 * 1024 * 1024) { CloseHandle(hFile); return; }
+        std::string utf8(size, '\0');
+        DWORD readBytes = 0;
+        ReadFile(hFile, &utf8[0], size, &readBytes, nullptr);
+        CloseHandle(hFile);
+
+        _englishWords.reserve(400000);
+        std::wstring content = SettingsManager::Utf8ToWide(utf8);
+        const wchar_t* p = content.c_str();
+        const wchar_t* end = p + content.size();
+        while (p < end) {
+            const wchar_t* lineEnd = p;
+            while (lineEnd < end && *lineEnd != L'\n') ++lineEnd;
+            const wchar_t* trimEnd = lineEnd;
+            if (trimEnd > p && *(trimEnd - 1) == L'\r') --trimEnd;
+            if (trimEnd > p && *p != L'#') {
+                _englishWords.insert(ToLower(std::wstring(p, trimEnd - p)));
+            }
+            p = (lineEnd < end) ? (lineEnd + 1) : end;
+        }
+    }
+
+    static bool LoadTsvDictFile(
+        const std::wstring& path,
+        std::unordered_map<std::wstring, std::vector<CandidateItem>>& target,
+        bool isUser) {
+
+        HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) return false;
+        DWORD size = GetFileSize(hFile, nullptr);
+        if (size == INVALID_FILE_SIZE || size > 64 * 1024 * 1024) { CloseHandle(hFile); return false; }
+        std::string utf8(size, '\0');
+        DWORD readBytes = 0;
+        ReadFile(hFile, &utf8[0], size, &readBytes, nullptr);
+        CloseHandle(hFile);
+
+        if (utf8.size() >= 3 && (unsigned char)utf8[0] == 0xEF && (unsigned char)utf8[1] == 0xBB && (unsigned char)utf8[2] == 0xBF) {
+            utf8.erase(0, 3);
+        }
+
+        if (isUser) target.clear();
+        else target.reserve(300000);
+
+        std::wstring content = SettingsManager::Utf8ToWide(utf8);
+        const wchar_t* p = content.c_str();
+        const wchar_t* end = p + content.size();
+
+        while (p < end) {
+            const wchar_t* lineEnd = p;
+            while (lineEnd < end && *lineEnd != L'\n') ++lineEnd;
+            const wchar_t* trimEnd = lineEnd;
+            if (trimEnd > p && *(trimEnd - 1) == L'\r') --trimEnd;
+
+            if (trimEnd > p && *p != L'#') {
+                const wchar_t* t1 = p;
+                while (t1 < trimEnd && *t1 != L'\t') ++t1;
+                if (t1 < trimEnd) {
+                    const wchar_t* col2Start = t1 + 1;
+                    const wchar_t* t2 = col2Start;
+                    while (t2 < trimEnd && *t2 != L'\t') ++t2;
+
+                    if (t1 > p && t2 > col2Start) {
+                        std::wstring reading(p, t1 - p);
+                        std::wstring surface(col2Start, t2 - col2Start);
+                        std::wstring ann;
+                        if (t2 < trimEnd) {
+                            const wchar_t* col3Start = t2 + 1;
+                            const wchar_t* t3 = col3Start;
+                            while (t3 < trimEnd && *t3 != L'\t') ++t3;
+                            if (t3 > col3Start) ann.assign(col3Start, t3 - col3Start);
+                        }
+                        if (ann.empty() && isUser) ann = L"ユーザー辞書";
+                        target[std::move(reading)].push_back({ std::move(surface), std::move(ann), isUser, false });
+                    }
+                }
+            }
+            p = (lineEnd < end) ? (lineEnd + 1) : end;
+        }
+        return true;
+    }
+
+    void ReloadUserDictIfChanged() {
+        ULONGLONG nowTick = GetTickCount64();
+        if (_lastUserCheckTick != 0 && (nowTick - _lastUserCheckTick) < 500) return;
+        _lastUserCheckTick = nowTick;
+
+        std::wstring path = SettingsManager::GetUserDictPath();
+        WIN32_FILE_ATTRIBUTE_DATA fad = {};
+        if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) return;
+        if (fad.ftLastWriteTime.dwLowDateTime == _lastDictWrite.dwLowDateTime &&
+            fad.ftLastWriteTime.dwHighDateTime == _lastDictWrite.dwHighDateTime) return;
+        _lastDictWrite = fad.ftLastWriteTime;
+        LoadUserDictFile(path);
+    }
+
+    void LoadUserDictFile(const std::wstring& path) {
+        HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) return;
+        DWORD size = GetFileSize(hFile, nullptr);
+        if (size == INVALID_FILE_SIZE || size > 16 * 1024 * 1024) { CloseHandle(hFile); return; }
+        std::string utf8(size, '\0');
+        DWORD readBytes = 0;
+        ReadFile(hFile, &utf8[0], size, &readBytes, nullptr);
+        CloseHandle(hFile);
+
+        if (utf8.size() >= 3 && (unsigned char)utf8[0] == 0xEF && (unsigned char)utf8[1] == 0xBB && (unsigned char)utf8[2] == 0xBF) {
+            utf8.erase(0, 3);
+        }
+
+        _userDict.clear();
+        _userKeyDict.clear();
+        std::wstring content = SettingsManager::Utf8ToWide(utf8);
+        const wchar_t* p = content.c_str();
+        const wchar_t* end = p + content.size();
+
+        while (p < end) {
+            const wchar_t* lineEnd = p;
+            while (lineEnd < end && *lineEnd != L'\n') ++lineEnd;
+            const wchar_t* trimEnd = lineEnd;
+            if (trimEnd > p && *(trimEnd - 1) == L'\r') --trimEnd;
+
+            if (trimEnd > p && *p != L'#') {
+                // Split up to 5 columns: reading \t surface \t pos \t memo \t inputKey
+                std::vector<std::wstring> cols;
+                const wchar_t* cur = p;
+                while (cur <= trimEnd) {
+                    const wchar_t* tab = cur;
+                    while (tab < trimEnd && *tab != L'\t') ++tab;
+                    cols.emplace_back(cur, tab - cur);
+                    if (tab == trimEnd) break;
+                    cur = tab + 1;
+                }
+                if (cols.size() >= 2 && !cols[1].empty()) {
+                    const std::wstring& reading = cols[0];
+                    const std::wstring& surface = cols[1];
+                    std::wstring ann = (cols.size() >= 3 && !cols[2].empty()) ? cols[2] : L"ユーザー辞書";
+                    std::wstring inputKey = (cols.size() >= 5) ? cols[4] : L"";
+
+                    if (!reading.empty()) {
+                        NoteDynKeyLen(reading.size());
+                        _userDict[reading].push_back({ surface, ann, true, false, false, false });
+                    }
+                    if (!inputKey.empty()) {
+                        std::wstring keyAnn = (cols.size() >= 3 && !cols[2].empty()) ? cols[2] : L"キー登録";
+                        _userKeyDict[ToLower(inputKey)].push_back({ surface, keyAnn, true, false, false, false });
+                    }
+                }
+            }
+            p = (lineEnd < end) ? (lineEnd + 1) : end;
+        }
+    }
+
+    void InitMsIme() {
+        if (_feLangAttempted) return;
+        _feLangAttempted = true;
+        CLSID clsid = {};
+        if (FAILED(CLSIDFromProgID(L"MSIME.Japan", &clsid))) return;
+        IAddyFELanguage* lang = nullptr;
+        if (SUCCEEDED(CoCreateInstance(clsid, nullptr, CLSCTX_INPROC_SERVER, ADDY_IID_IFELanguage, (void**)&lang)) && lang) {
+            if (SUCCEEDED(lang->Open())) _feLang = lang;
+            else lang->Release();
+        }
+    }
+
+    template<typename Fn>
+    void QueryMsIme(const std::wstring& reading, Fn&& addCand) {
+        if (reading.empty()) return;
+
+        // Fast 256-entry cache for MS-IME results (turns 35ms COM call into <0.01ms!)
+        auto cit = _msImeCache.find(reading);
+        if (cit != _msImeCache.end()) {
+            for (const auto& t : cit->second) addCand(t, L"");
+            return;
+        }
+
+        InitMsIme();
+        if (!_feLang) return;
+
+        std::vector<std::wstring> results;
+        auto pushUnique = [&](const std::wstring& s) {
+            if (s.empty()) return;
+            for (const auto& ex : results) if (ex == s) return;
+            results.push_back(s);
+        };
+
+        ADDY_MORRSLT* pRes = nullptr;
+        HRESULT hr = _feLang->GetJMorphResult(
+            FELANG_REQ_CONV,
+            FELANG_CMODE_PHRASEPREDICT | FELANG_CMODE_BESTFIRST | FELANG_CMODE_MERGECAND,
+            (INT)reading.size(), reading.c_str(), nullptr, &pRes);
+        if (SUCCEEDED(hr) && pRes) {
+            if (pRes->pwchOutput && pRes->cchOutput > 0) {
+                pushUnique(std::wstring(pRes->pwchOutput, pRes->cchOutput));
+            }
+            CoTaskMemFree(pRes);
+        }
+
+        // Only make secondary COM call if primary call returned nothing (avoids 3x COM overhead!)
+        if (results.empty()) {
+            BSTR bIn = SysAllocStringLen(reading.c_str(), (UINT)reading.size());
+            if (bIn) {
+                BSTR bOut = nullptr;
+                if (SUCCEEDED(_feLang->GetConversion(bIn, 1, -1, &bOut)) && bOut) {
+                    pushUnique(std::wstring(bOut, SysStringLen(bOut)));
+                    SysFreeString(bOut);
+                }
+                SysFreeString(bIn);
+            }
+        }
+
+        if (_msImeCache.size() >= 256) {
+            _msImeCache.clear();
+        }
+        _msImeCache[reading] = results;
+        for (const auto& t : results) addCand(t, L"");
+    }
+
+    void InitFallbackBuiltInDict() {
+        // Minimal fallback if system_dict.tsv is missing
+        _systemDict[L"あでぃ"] = { { L"Addy IME", L"", false, false } };
+        _systemDict[L"にほんご"] = { { L"日本語", L"", false, false } };
+    }
+
+    void InitEnglishDict() {
+        static const wchar_t* kWords[] = {
+            // Everyday & General English (600+ words)
+            L"hello", L"world", L"yes", L"no", L"ok", L"okay", L"thank", L"thanks", L"sorry", L"please",
+            L"good", L"great", L"nice", L"best", L"better", L"bad", L"new", L"old", L"open", L"close",
+            L"save", L"load", L"start", L"stop", L"run", L"exit", L"quit", L"help", L"home", L"back",
+            L"next", L"prev", L"previous", L"first", L"last", L"add", L"edit", L"delete", L"remove", L"create",
+            L"make", L"copy", L"paste", L"cut", L"undo", L"redo", L"find", L"search", L"view", L"show",
+            L"hide", L"list", L"menu", L"item", L"page", L"text", L"word", L"words", L"line", L"lines",
+            L"name", L"type", L"mode", L"dark", L"light", L"auto", L"theme", L"color", L"black", L"white",
+            L"blue", L"green", L"red", L"yellow", L"orange", L"purple", L"pink", L"gray", L"grey", L"size",
+            L"width", L"height", L"top", L"left", L"right", L"bottom", L"center", L"middle", L"time", L"date",
+            L"day", L"week", L"month", L"year", L"today", L"tomorrow", L"yesterday", L"now", L"later", L"soon",
+            L"check", L"test", L"tests", L"pass", L"fail", L"fix", L"bug", L"bugs", L"error", L"errors",
+            L"warn", L"warning", L"info", L"debug", L"log", L"logs", L"note", L"notes", L"memo", L"todo",
+            L"done", L"ready", L"wait", L"true", L"false", L"null", L"none", L"all", L"any", L"some",
+            L"more", L"less", L"high", L"low", L"fast", L"slow", L"easy", L"hard", L"simple", L"smart",
+            L"free", L"pro", L"dev", L"beta", L"alpha", L"stable", L"latest", L"final", L"draft", L"sample",
+            L"example", L"demo", L"guide", L"manual", L"docs", L"readme", L"license", L"about", L"contact", L"support",
+            L"share", L"send", L"receive", L"reply", L"forward", L"upload", L"download", L"sync", L"backup", L"restore",
+            L"import", L"export", L"print", L"scan", L"zoom", L"focus", L"blur", L"hover", L"active", L"enable",
+            L"disable", L"enabled", L"disabled", L"allow", L"deny", L"block", L"accept", L"reject", L"cancel", L"confirm",
+            L"apply", L"reset", L"clear", L"refresh", L"reload", L"retry", L"skip", L"continue", L"finish", L"complete",
+            L"success", L"failed", L"pending", L"running", L"paused", L"stopped", L"online", L"offline", L"public", L"private",
+            L"shared", L"personal", L"work", L"team", L"group", L"member", L"owner", L"manager", L"leader", L"client",
+            L"customer", L"partner", L"vendor", L"company", L"office", L"project", L"task", L"tasks", L"issue", L"issues",
+            L"ticket", L"plan", L"goal", L"roadmap", L"sprint", L"review", L"report", L"summary", L"detail", L"details",
+            L"status", L"progress", L"result", L"results", L"score", L"rank", L"rate", L"count", L"total", L"average",
+            L"min", L"max", L"limit", L"range", L"scale", L"level", L"grade", L"point", L"points", L"step",
+            L"steps", L"stage", L"phase", L"order", L"sort", L"filter", L"query", L"match", L"exact", L"fuzzy",
+            L"prefix", L"suffix", L"index", L"table", L"row", L"rows", L"column", L"columns", L"cell", L"field",
+            L"value", L"values", L"label", L"title", L"header", L"footer", L"sidebar", L"navbar", L"toolbar", L"banner",
+            L"card", L"badge", L"chip", L"tag", L"tags", L"link", L"links", L"image", L"images", L"photo",
+            L"video", L"audio", L"music", L"sound", L"voice", L"movie", L"stream", L"live", L"play", L"pause",
+            L"record", L"volume", L"mute", L"screen", L"display", L"monitor", L"camera", L"mic", L"speaker", L"battery",
+            L"power", L"sleep", L"wake", L"lock", L"unlock", L"login", L"logout", L"signin", L"signup", L"register",
+            L"account", L"profile", L"avatar", L"email", L"mail", L"inbox", L"chat", L"message", L"comment", L"post",
+            L"like", L"follow", L"friend", L"notify", L"alert", L"popup", L"toast", L"modal", L"dialog", L"window",
+            L"panel", L"frame", L"border", L"margin", L"padding", L"shadow", L"radius", L"grid", L"flex", L"layout",
+            L"style", L"styles", L"design", L"brand", L"logo", L"icon", L"icons", L"font", L"fonts", L"emoji",
+            L"symbol", L"symbols", L"arrow", L"star", L"heart", L"check", L"cross", L"plus", L"minus", L"equal",
+
+            // Tech, OS, Programming & Services
+            L"addy", L"ime", L"app", L"apps", L"soft", L"software", L"hardware", L"device", L"tool", L"tools",
+            L"code", L"coding", L"coder", L"script", L"build", L"builder", L"clean", L"setup", L"install", L"installer",
+            L"uninstall", L"update", L"upgrade", L"patch", L"release", L"version", L"config", L"setting", L"settings", L"option",
+            L"options", L"default", L"custom", L"preset", L"user", L"users", L"admin", L"guest", L"root", L"sudo",
+            L"password", L"passwd", L"secret", L"token", L"oauth", L"jwt", L"auth", L"key", L"keys", L"shortcut",
+            L"hotkey", L"enter", L"return", L"shift", L"ctrl", L"alt", L"space", L"tab", L"esc", L"escape",
+            L"backspace", L"insert", L"click", L"press", L"scroll", L"drag", L"drop", L"input", L"output", L"stdin",
+            L"stdout", L"stderr", L"read", L"write", L"append", L"file", L"files", L"folder", L"folders", L"path",
+            L"dir", L"directory", L"disk", L"drive", L"mount", L"cloud", L"local", L"remote", L"host", L"hostname",
+            L"domain", L"port", L"http", L"https", L"www", L"url", L"uri", L"web", L"site", L"website",
+            L"browser", L"cookie", L"session", L"cache", L"proxy", L"gateway", L"router", L"switch", L"modem", L"network",
+            L"internet", L"wifi", L"lan", L"wan", L"vpn", L"dns", L"dhcp", L"ip", L"ipv4", L"ipv6",
+            L"tcp", L"udp", L"ssh", L"ftp", L"sftp", L"ssl", L"tls", L"cert", L"ping", L"curl",
+            L"wget", L"api", L"rest", L"graphql", L"grpc", L"webhook", L"socket", L"sdk", L"cli", L"gui",
+            L"tui", L"ui", L"ux", L"os", L"pc", L"cpu", L"gpu", L"npu", L"ram", L"rom",
+            L"ssd", L"hdd", L"nvme", L"usb", L"hdmi", L"bios", L"uefi", L"kernel", L"driver", L"service",
+            L"daemon", L"process", L"thread", L"async", L"await", L"sync", L"mutex", L"event", L"signal", L"pipe",
+            L"html", L"css", L"scss", L"sass", L"less", L"js", L"ts", L"jsx", L"tsx", L"wasm",
+            L"json", L"xml", L"yaml", L"yml", L"toml", L"ini", L"env", L"csv", L"tsv", L"sql",
+            L"nosql", L"db", L"mysql", L"postgres", L"sqlite", L"redis", L"mongo", L"pdf", L"png", L"jpg",
+            L"jpeg", L"gif", L"svg", L"webp", L"ico", L"bmp", L"mp3", L"mp4", L"wav", L"mkv",
+            L"avi", L"mov", L"zip", L"tar", L"gz", L"rar", L"exe", L"dll", L"lib", L"msi",
+            L"iso", L"dmg", L"apk", L"ipa", L"deb", L"rpm", L"md", L"txt", L"log", L"doc",
+            L"docx", L"xls", L"xlsx", L"ppt", L"pptx", L"git", L"github", L"gitlab", L"bitbucket", L"commit",
+            L"push", L"pull", L"fetch", L"merge", L"rebase", L"branch", L"checkout", L"clone", L"fork", L"stash",
+            L"diff", L"blame", L"npm", L"npx", L"yarn", L"pnpm", L"node", L"nodejs", L"deno", L"bun",
+            L"react", L"vue", L"nuxt", L"next", L"nextjs", L"svelte", L"angular", L"astro", L"vite", L"webpack",
+            L"tailwind", L"bootstrap", L"python", L"pip", L"venv", L"conda", L"django", L"flask", L"fastapi", L"pandas",
+            L"numpy", L"pytorch", L"rust", L"cargo", L"crate", L"go", L"golang", L"java", L"maven", L"gradle",
+            L"spring", L"kotlin", L"swift", L"xcode", L"dart", L"flutter", L"dotnet", L"csharp", L"wpf", L"winui",
+            L"cpp", L"cmake", L"make", L"ninja", L"clang", L"gcc", L"mingw", L"llvm", L"msvc", L"msbuild",
+            L"docker", L"compose", L"k8s", L"helm", L"terraform", L"ansible", L"aws", L"gcp", L"azure", L"vercel",
+            L"netlify", L"cloudflare", L"firebase", L"supabase", L"heroku", L"linux", L"ubuntu", L"debian", L"fedora", L"arch",
+            L"windows", L"win", L"powershell", L"bash", L"zsh", L"fish", L"cmd", L"wsl", L"macos", L"mac",
+            L"android", L"ios", L"ipados", L"iphone", L"ipad", L"macbook", L"pixel", L"surface", L"chrome", L"edge",
+            L"firefox", L"safari", L"brave", L"opera", L"google", L"apple", L"microsoft", L"amazon", L"meta", L"nvidia",
+            L"amd", L"intel", L"openai", L"anthropic", L"gemini", L"claude", L"chatgpt", L"copilot", L"youtube", L"twitter",
+            L"discord", L"slack", L"notion", L"obsidian", L"figma", L"canva", L"adobe", L"photoshop", L"excel", L"word",
+            L"powerpoint", L"outlook", L"teams", L"zoom", L"meet", L"drive", L"gmail", L"calendar", L"maps", L"vscode",
+            L"cursor", L"vim", L"neovim", L"emacs", L"server", L"client", L"backend", L"frontend", L"fullstack", L"mobile",
+            L"desktop", L"native", L"hybrid", L"plugin", L"addon", L"extension", L"module", L"package", L"library", L"framework",
+            L"engine", L"runtime", L"compiler", L"linker", L"parser", L"lexer", L"ast", L"queue", L"stack", L"heap",
+            L"tree", L"graph", L"hash", L"map", L"set", L"vector", L"array", L"slice", L"buffer", L"stream",
+            L"class", L"struct", L"enum", L"union", L"trait", L"interface", L"func", L"function", L"method", L"lambda",
+            L"closure", L"const", L"static", L"final", L"virtual", L"override", L"public", L"private", L"protected", L"internal",
+            L"import", L"export", L"from", L"as", L"try", L"catch", L"throw", L"finally", L"switch", L"case",
+            L"break", L"continue", L"while", L"for", L"foreach", L"if", L"else", L"string", L"int", L"uint",
+            L"long", L"float", L"double", L"bool", L"char", L"byte", L"void", L"var", L"let", L"auto",
+            L"model", L"data", L"state", L"store", L"action", L"reducer", L"hook", L"context", L"props", L"component",
+            // Additional 200+ common English & tech words for v0.4.0 (total 3000+ words with system_dict!)
+            L"about", L"above", L"access", L"across", L"actual", L"adapter", L"address", L"adjust", L"advance", L"advice",
+            L"after", L"again", L"against", L"agent", L"agree", L"ahead", L"album", L"align", L"alive", L"almost",
+            L"alone", L"along", L"already", L"always", L"amount", L"anchor", L"angle", L"animal", L"animate", L"annual",
+            L"answer", L"anyone", L"anything", L"appear", L"apply", L"archive", L"area", L"argue", L"around", L"arrive",
+            L"article", L"artist", L"aspect", L"assert", L"asset", L"assign", L"assist", L"assume", L"attach", L"attack",
+            L"attempt", L"attend", L"author", L"autumn", L"avail", L"avoid", L"award", L"aware", L"awesome", L"balance",
+            L"basic", L"batch", L"beach", L"beauty", L"become", L"before", L"begin", L"behave", L"behind", L"believe",
+            L"belong", L"below", L"bench", L"benefit", L"beside", L"between", L"beyond", L"binary", L"binding", L"bitmap",
+            L"blank", L"blend", L"blink", L"board", L"bonus", L"boost", L"bottom", L"bounce", L"bound", L"box",
+            L"brain", L"brave", L"bread", L"bridge", L"brief", L"bright", L"bring", L"broad", L"broker", L"brush",
+            L"bubble", L"bucket", L"budget", L"bundle", L"burger", L"burst", L"button", L"buyer", L"bypass", L"cabin",
+            L"cable", L"calc", L"caller", L"canvas", L"cap", L"caption", L"capture", L"carbon", L"career", L"careful",
+            L"carpet", L"carry", L"catalog", L"cause", L"center", L"central", L"chain", L"chair", L"chance", L"change",
+            L"channel", L"chapter", L"charge", L"chart", L"cheap", L"cheat", L"cherry", L"chest", L"chief", L"child",
+            L"choice", L"choose", L"chrome", L"chunk", L"circle", L"citizen", L"city", L"claim", L"classic", L"clause",
+            L"clever", L"climate", L"climb", L"clock", L"cluster", L"coach", L"coast", L"coffee", L"coin", L"collect",
+            L"college", L"column", L"combat", L"combine", L"comedy", L"comfort", L"command", L"common", L"compact", L"compare",
+            L"compass", L"compete", L"compile", L"complex", L"compute", L"concept", L"concern", L"concert", L"conduct", L"connect",
+            L"console", L"consume", L"contain", L"content", L"contest", L"control", L"convert", L"cookie", L"cooling", L"copper",
+            L"corner", L"correct", L"cost", L"cotton", L"couch", L"council", L"counter", L"country", L"couple", L"course",
+            L"court", L"cover", L"craft", L"crash", L"crazy", L"cream", L"credit", L"crew", L"crisis", L"critic",
+            L"crop", L"crowd", L"crown", L"crucial", L"cruise", L"crystal", L"culture", L"curious", L"current", L"cursor",
+            L"curtain", L"curve", L"cushion", L"cycle", L"daily", L"damage", L"dance", L"danger", L"dash", L"dealer",
+            L"debate", L"decade", L"decide", L"decimal", L"deck", L"declare", L"decode", L"decrypt", L"deep", L"defeat",
+            L"defend", L"define", L"degree", L"delay", L"deliver", L"demand", L"density", L"depend", L"deploy", L"deposit",
+            L"depth", L"derive", L"descend", L"desert", L"deserve", L"desk", L"destroy", L"detect", L"develop", L"diagram",
+            L"dial", L"diamond", L"diary", L"dict", L"diesel", L"diet", L"differ", L"digest", L"digital", L"dignity",
+            L"dinner", L"direct", L"dirt", L"disc", L"discuss", L"disease", L"dish", L"dismiss", L"dispose", L"dispute",
+            L"distant", L"distinct", L"diverse", L"divide", L"doctor", L"document", L"dollar", L"dolphin", L"donate", L"double",
+            L"doubt", L"dozen", L"dragon", L"drama", L"drawer", L"dream", L"dress", L"drift", L"drill", L"drink",
+            L"driver", L"drought", L"drum", L"during", L"dust", L"duty", L"dynamic", L"eager", L"eagle", L"early"
+        };
+        for (const wchar_t* w : kWords) {
+            _englishWords.insert(w);
+        }
+    }
+};

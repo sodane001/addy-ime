@@ -1,0 +1,5 @@
+set=pre12_round2_57 stat=1 : 1 of 57 lines differ from baseline_pre12_round2_57.tsv (space 1, top3 0, span 0; Space-key result fixed 0, broken 1)
+before (v1.2.0)  ->  after (v1.2.1)
+
+#5  ぜんぜんきづかなかったよ    (expected: ぜんぜん気付かなかったよ)
+    space  : ぜんぜん気付かなかったよ  ->  全然気づかなかったよ  [BROKEN]

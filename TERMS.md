@@ -1,6 +1,6 @@
 # Addy IME 利用規約
 
-最終更新日: 2026年12月6日
+最終更新日: 2026年12月10日
 
 本利用規約（以下「本規約」といいます）は、Addy IME プロジェクト（以下「開発者」といいます）が提供する Windows 向け日本語入力システム「Addy IME」（以下「本ソフトウェア」といいます）の利用条件を定めるものです。本ソフトウェアをインストールまたは利用することにより、利用者は本規約に同意したものとみなされます。
 
@@ -19,6 +19,8 @@
 ## 第3条（同梱辞書および第三者コンポーネント）
 本ソフトウェアには、以下のオープンソース辞書・コンポーネント由来のデータが含まれています。各データの権利はそれぞれの原著作者に帰属し、各ライセンス条件に従って利用されています。
 - Mozc（Google 日本語入力オープンソース版）由来辞書データ（BSD 3-Clause License）
+- Mozc 由来の接続コスト行列・品詞定義・文節区切りルール（統計変換モデルに同梱。BSD 3-Clause License、Copyright 2010-2021, Google Inc.）
+- IPAdic 由来データ（Mozc 辞書データの元データ。Copyright 2000, 2001, 2002, 2003 Nara Institute of Science and Technology. All Rights Reserved.）— 著作権表示・無保証条項の全文: https://github.com/google/mozc/blob/master/src/data/dictionary_oss/README.txt
 - SKK 辞書データ（GPL / 各辞書配布条件）
 - 英単語辞書データ（パブリックドメイン / オープンソース単語リスト）
 

@@ -1,0 +1,390 @@
+#pragma once
+#include <windows.h>
+#include <cstdint>
+#include <cstring>
+#include <cwchar>
+#include <array>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#pragma pack(push, 1)
+struct AddyJpBinHeader {
+    char magic[4]; // "ADDY"
+    uint32_t version;
+    uint32_t keyCount;
+    uint32_t totalEntries;
+};
+
+struct AddyJpKeyRecord {
+    uint32_t readingOffset;
+    uint16_t readingLen;
+    uint16_t candCount;
+    uint32_t payloadOffset;
+    uint32_t reserved;
+};
+
+struct AddyEnBinHeader {
+    char magic[4]; // "ADEN"
+    uint32_t version;
+    uint32_t wordCount;
+    uint32_t reserved;
+};
+
+struct AddyEnRecord {
+    uint32_t offset;
+    uint32_t length;
+};
+#pragma pack(pop)
+
+struct MappedCandEntry {
+    std::wstring text;
+    std::wstring annotation;
+};
+
+class MappedJpDict {
+public:
+    MappedJpDict() = default;
+    ~MappedJpDict() { Close(); }
+
+    bool Open(const std::wstring& path) {
+        Close();
+        _hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (_hFile == INVALID_HANDLE_VALUE) return false;
+
+        LARGE_INTEGER fsz = {};
+        if (!GetFileSizeEx(_hFile, &fsz) || fsz.QuadPart < (LONGLONG)sizeof(AddyJpBinHeader)) {
+            Close();
+            return false;
+        }
+        _fileSize = (size_t)fsz.QuadPart;
+
+        _hMap = CreateFileMappingW(_hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        if (!_hMap) { Close(); return false; }
+
+        _base = static_cast<const uint8_t*>(MapViewOfFile(_hMap, FILE_MAP_READ, 0, 0, 0));
+        if (!_base) { Close(); return false; }
+
+        const auto* hdr = reinterpret_cast<const AddyJpBinHeader*>(_base);
+        if (std::memcmp(hdr->magic, "ADDY", 4) != 0 || hdr->version != 1) {
+            Close();
+            return false;
+        }
+
+        _keyCount = hdr->keyCount;
+        _totalEntries = hdr->totalEntries;
+        size_t indexBytes = (size_t)_keyCount * sizeof(AddyJpKeyRecord);
+        if (sizeof(AddyJpBinHeader) + indexBytes > _fileSize) {
+            Close();
+            return false;
+        }
+        _index = reinterpret_cast<const AddyJpKeyRecord*>(_base + sizeof(AddyJpBinHeader));
+        _data = _base + sizeof(AddyJpBinHeader) + indexBytes;
+        _dataSize = _fileSize - (sizeof(AddyJpBinHeader) + indexBytes);
+        BuildHiraganaBuckets();
+        return true;
+    }
+
+    void Close() {
+        if (_base) { UnmapViewOfFile(_base); _base = nullptr; }
+        if (_hMap) { CloseHandle(_hMap); _hMap = nullptr; }
+        if (_hFile != INVALID_HANDLE_VALUE) { CloseHandle(_hFile); _hFile = INVALID_HANDLE_VALUE; }
+        _index = nullptr;
+        _data = nullptr;
+        _keyCount = 0;
+        _totalEntries = 0;
+        _fileSize = 0;
+        _dataSize = 0;
+        _bucketsReady = false;
+    }
+
+    bool IsOpen() const { return _base != nullptr; }
+    uint32_t TotalEntries() const { return _totalEntries; }
+    uint32_t KeyCount() const { return _keyCount; }
+
+    bool Contains(std::wstring_view reading) const {
+        return FindRecord(reading) != nullptr;
+    }
+
+    // Zero-vector-allocation fast path for Viterbi DP lattice (fetches only #1 surface!)
+    bool LookupTop(std::wstring_view reading, std::wstring& outSurface) const {
+        const AddyJpKeyRecord* rec = FindRecord(reading);
+        if (!rec || rec->candCount == 0 || rec->payloadOffset >= _dataSize) return false;
+        const uint8_t* p = _data + rec->payloadOffset;
+        const uint8_t* end = _data + _dataSize;
+        if (p + 2 > end) return false;
+        uint16_t sLen = *reinterpret_cast<const uint16_t*>(p); p += 2;
+        if (p + (size_t)sLen * 2 > end) return false;
+        outSurface.assign(reinterpret_cast<const wchar_t*>(p), sLen);
+        return !outSurface.empty();
+    }
+
+    bool Lookup(std::wstring_view reading, std::vector<MappedCandEntry>& out, size_t maxItems = 16) const {
+        const AddyJpKeyRecord* rec = FindRecord(reading);
+        if (!rec) return false;
+        if (rec->payloadOffset >= _dataSize) return false;
+
+        const uint8_t* p = _data + rec->payloadOffset;
+        const uint8_t* end = _data + _dataSize;
+        uint16_t count = rec->candCount;
+        for (uint16_t i = 0; i < count && out.size() < maxItems; ++i) {
+            if (p + 2 > end) break;
+            uint16_t sLen = *reinterpret_cast<const uint16_t*>(p); p += 2;
+            if (p + (size_t)sLen * 2 > end) break;
+            std::wstring surf(reinterpret_cast<const wchar_t*>(p), sLen);
+            p += (size_t)sLen * 2;
+
+            if (p + 2 > end) break;
+            uint16_t aLen = *reinterpret_cast<const uint16_t*>(p); p += 2;
+            if (p + (size_t)aLen * 2 > end) break;
+            std::wstring ann(reinterpret_cast<const wchar_t*>(p), aLen);
+            p += (size_t)aLen * 2;
+
+            out.push_back({ std::move(surf), std::move(ann) });
+        }
+        return !out.empty();
+    }
+
+    // O(log N) prefix search: finds compound / related words starting with `prefix`
+    // (even when `prefix` is not a standalone exact dictionary entry!)
+    bool LookupPrefix(std::wstring_view prefix, std::vector<MappedCandEntry>& out, size_t maxItems = 12) const {
+        if (!_index || _keyCount == 0 || prefix.empty() || maxItems == 0) return false;
+        uint32_t lo = 0, hi = _keyCount;
+        wchar_t fc = prefix[0];
+        if (_bucketsReady && fc >= kHiraBase && fc < (wchar_t)(kHiraBase + kHiraBuckets)) {
+            size_t b = (size_t)(fc - kHiraBase);
+            lo = _hiraBucketPos[b];
+            hi = _hiraBucketPos[b + 1];
+        }
+        const wchar_t* q = prefix.data();
+        size_t qLen = prefix.size();
+
+        // Lower bound for prefix
+        uint32_t l = lo, r = hi;
+        while (l < r) {
+            uint32_t mid = l + (r - l) / 2;
+            const auto& rec = _index[mid];
+            if (rec.readingOffset + (size_t)rec.readingLen * 2 > _dataSize) return false;
+            const wchar_t* key = reinterpret_cast<const wchar_t*>(_data + rec.readingOffset);
+            size_t kLen = rec.readingLen;
+            size_t minLen = (kLen < qLen) ? kLen : qLen;
+            int cmp = std::wmemcmp(key, q, minLen);
+            if (cmp == 0) cmp = (kLen < qLen) ? -1 : 0;
+            if (cmp < 0) l = mid + 1;
+            else r = mid;
+        }
+
+        size_t added = 0;
+        for (uint32_t idx = l; idx < hi && added < maxItems && idx < l + 64; ++idx) {
+            const auto& rec = _index[idx];
+            if (rec.readingOffset + (size_t)rec.readingLen * 2 > _dataSize) break;
+            if (rec.readingLen < qLen) break;
+            const wchar_t* key = reinterpret_cast<const wchar_t*>(_data + rec.readingOffset);
+            if (std::wmemcmp(key, q, qLen) != 0) break;
+            if (rec.readingLen == qLen) continue; // exact match already handled
+
+            if (rec.payloadOffset >= _dataSize || rec.candCount == 0) continue;
+            const uint8_t* p = _data + rec.payloadOffset;
+            const uint8_t* end = _data + _dataSize;
+            if (p + 2 > end) continue;
+            uint16_t sLen = *reinterpret_cast<const uint16_t*>(p); p += 2;
+            if (p + (size_t)sLen * 2 > end) continue;
+            std::wstring surf(reinterpret_cast<const wchar_t*>(p), sLen);
+            if (!surf.empty()) {
+                out.push_back({ std::move(surf), L"関連語" });
+                ++added;
+            }
+        }
+        return added > 0;
+    }
+
+private:
+    static constexpr wchar_t kHiraBase = 0x3040;
+    static constexpr size_t kHiraBuckets = 96; // 0x3040..0x309F
+
+    HANDLE _hFile = INVALID_HANDLE_VALUE;
+    HANDLE _hMap = nullptr;
+    const uint8_t* _base = nullptr;
+    const AddyJpKeyRecord* _index = nullptr;
+    const uint8_t* _data = nullptr;
+    size_t _fileSize = 0;
+    size_t _dataSize = 0;
+    uint32_t _keyCount = 0;
+    uint32_t _totalEntries = 0;
+    std::array<uint32_t, kHiraBuckets + 1> _hiraBucketPos{};
+    bool _bucketsReady = false;
+
+    uint32_t LowerBoundFirstChar(wchar_t target) const {
+        uint32_t lo = 0, hi = _keyCount;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            const auto& rec = _index[mid];
+            wchar_t fc = (rec.readingLen > 0 && rec.readingOffset + 2 <= _dataSize)
+                ? *reinterpret_cast<const wchar_t*>(_data + rec.readingOffset)
+                : 0;
+            if (fc < target) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    void BuildHiraganaBuckets() {
+        if (!_index || _keyCount == 0) { _bucketsReady = false; return; }
+        for (size_t i = 0; i <= kHiraBuckets; ++i) {
+            _hiraBucketPos[i] = LowerBoundFirstChar((wchar_t)(kHiraBase + i));
+        }
+        _bucketsReady = true;
+    }
+
+    const AddyJpKeyRecord* FindRecord(std::wstring_view reading) const {
+        if (!_index || _keyCount == 0 || reading.empty()) return nullptr;
+        uint32_t lo = 0, hi = _keyCount;
+        wchar_t fc = reading[0];
+        if (_bucketsReady && fc >= kHiraBase && fc < (wchar_t)(kHiraBase + kHiraBuckets)) {
+            size_t b = (size_t)(fc - kHiraBase);
+            lo = _hiraBucketPos[b];
+            hi = _hiraBucketPos[b + 1];
+        }
+        const wchar_t* q = reading.data();
+        size_t qLen = reading.size();
+
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            const auto& rec = _index[mid];
+            if (rec.readingOffset + (size_t)rec.readingLen * 2 > _dataSize) return nullptr;
+            const wchar_t* key = reinterpret_cast<const wchar_t*>(_data + rec.readingOffset);
+            size_t kLen = rec.readingLen;
+
+            size_t minLen = (kLen < qLen) ? kLen : qLen;
+            int cmp = std::wmemcmp(key, q, minLen);
+            if (cmp == 0) {
+                if (kLen == qLen) return &rec;
+                cmp = (kLen < qLen) ? -1 : 1;
+            }
+            if (cmp < 0) lo = mid + 1;
+            else hi = mid;
+        }
+        return nullptr;
+    }
+};
+
+class MappedEnDict {
+public:
+    MappedEnDict() = default;
+    ~MappedEnDict() { Close(); }
+
+    bool Open(const std::wstring& path) {
+        Close();
+        _hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (_hFile == INVALID_HANDLE_VALUE) return false;
+
+        LARGE_INTEGER fsz = {};
+        if (!GetFileSizeEx(_hFile, &fsz) || fsz.QuadPart < (LONGLONG)sizeof(AddyEnBinHeader)) {
+            Close();
+            return false;
+        }
+        _fileSize = (size_t)fsz.QuadPart;
+
+        _hMap = CreateFileMappingW(_hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        if (!_hMap) { Close(); return false; }
+
+        _base = static_cast<const uint8_t*>(MapViewOfFile(_hMap, FILE_MAP_READ, 0, 0, 0));
+        if (!_base) { Close(); return false; }
+
+        const auto* hdr = reinterpret_cast<const AddyEnBinHeader*>(_base);
+        if (std::memcmp(hdr->magic, "ADEN", 4) != 0 || hdr->version != 1) {
+            Close();
+            return false;
+        }
+
+        _wordCount = hdr->wordCount;
+        size_t indexBytes = (size_t)_wordCount * sizeof(AddyEnRecord);
+        if (sizeof(AddyEnBinHeader) + indexBytes > _fileSize) {
+            Close();
+            return false;
+        }
+        _index = reinterpret_cast<const AddyEnRecord*>(_base + sizeof(AddyEnBinHeader));
+        _data = reinterpret_cast<const char*>(_base + sizeof(AddyEnBinHeader) + indexBytes);
+        _dataSize = _fileSize - (sizeof(AddyEnBinHeader) + indexBytes);
+        BuildAlphaBuckets();
+        return true;
+    }
+
+    void Close() {
+        if (_base) { UnmapViewOfFile(_base); _base = nullptr; }
+        if (_hMap) { CloseHandle(_hMap); _hMap = nullptr; }
+        if (_hFile != INVALID_HANDLE_VALUE) { CloseHandle(_hFile); _hFile = INVALID_HANDLE_VALUE; }
+        _index = nullptr;
+        _data = nullptr;
+        _wordCount = 0;
+        _fileSize = 0;
+        _dataSize = 0;
+        _bucketsReady = false;
+    }
+
+    bool IsOpen() const { return _base != nullptr; }
+    uint32_t WordCount() const { return _wordCount; }
+
+    bool ContainsLowerAscii(std::string_view lowerWord) const {
+        if (!_index || _wordCount == 0 || lowerWord.empty()) return false;
+        uint32_t lo = 0, hi = _wordCount;
+        char fc = lowerWord[0];
+        if (_bucketsReady && fc >= 'a' && fc <= 'z') {
+            size_t b = (size_t)(fc - 'a');
+            lo = _alphaBucketPos[b];
+            hi = _alphaBucketPos[b + 1];
+        }
+        const char* q = lowerWord.data();
+        size_t qLen = lowerWord.size();
+
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            const auto& rec = _index[mid];
+            if (rec.offset + rec.length > _dataSize) return false;
+            const char* key = _data + rec.offset;
+            size_t kLen = rec.length;
+
+            size_t minLen = (kLen < qLen) ? kLen : qLen;
+            int cmp = std::memcmp(key, q, minLen);
+            if (cmp == 0) {
+                if (kLen == qLen) return true;
+                cmp = (kLen < qLen) ? -1 : 1;
+            }
+            if (cmp < 0) lo = mid + 1;
+            else hi = mid;
+        }
+        return false;
+    }
+
+private:
+    HANDLE _hFile = INVALID_HANDLE_VALUE;
+    HANDLE _hMap = nullptr;
+    const uint8_t* _base = nullptr;
+    const AddyEnRecord* _index = nullptr;
+    const char* _data = nullptr;
+    size_t _fileSize = 0;
+    size_t _dataSize = 0;
+    uint32_t _wordCount = 0;
+    std::array<uint32_t, 27> _alphaBucketPos{};
+    bool _bucketsReady = false;
+
+    uint32_t LowerBoundFirstChar(char target) const {
+        uint32_t lo = 0, hi = _wordCount;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            const auto& rec = _index[mid];
+            char fc = (rec.length > 0 && rec.offset < _dataSize) ? _data[rec.offset] : 0;
+            if (fc < target) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    void BuildAlphaBuckets() {
+        if (!_index || _wordCount == 0) { _bucketsReady = false; return; }
+        for (size_t i = 0; i <= 26; ++i) {
+            _alphaBucketPos[i] = LowerBoundFirstChar((char)('a' + i));
+        }
+        _bucketsReady = true;
+    }
+};

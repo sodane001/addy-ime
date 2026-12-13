@@ -1,0 +1,21 @@
+set              stat items  space(base)   convert(base) span(base)     diff  dSpc dTop3 dSpan  space_ms  conv_ms
+set77               1    77  74/77 (70)    72/77 (72)    72/77 (72)        4     4     0     0    0.1267   0.0950
+set77               0    77  70/77 (70)    72/77 (72)    72/77 (72)        0     0     0     0    0.0373   0.0890
+basic143            1   143  -             -             -                10    10     1     0    0.1459   0.0671
+basic143            0   143  -             -             -                 0     0     0     0    0.0459   0.0555
+long300             1   300  -             -             -                69    69    10     0    0.4240   0.2065
+long300             0   300  -             -             -                 0     0     0     0    0.1727   0.1945
+trending263         1   263  -             -             -                 0     0     0     0    0.0709   0.0270
+trending263         0   263  -             -             -                 0     0     0     0    0.0218   0.0204
+pre12_real60        1    60  60/60 (60)    60/60 (60)    55/60 (55)        0     0     0     0    0.1267   0.0734
+pre12_real60        0    60  60/60 (60)    60/60 (60)    55/60 (55)        0     0     0     0    0.0414   0.0701
+pre12_regress67     1    67  59/67 (61)    66/67 (67)    53/67 (53)        3     3     1     0    0.1006   0.0780
+pre12_regress67     0    67  61/67 (61)    67/67 (67)    53/67 (53)        0     0     0     0    0.0321   0.0676
+pre12_stress118     1   118  113/118 (118) 116/118 (118) 118/118 (118)     5     5     2     0    0.2600   0.1447
+pre12_stress118     0   118  118/118 (118) 118/118 (118) 118/118 (118)     0     0     0     0    0.0717   0.1236
+pre12_round2_57     1    57  53/57 (57)    54/57 (57)    57/57 (57)        4     4     3     0    0.3014   0.1576
+pre12_round2_57     0    57  57/57 (57)    57/57 (57)    57/57 (57)        0     0     0     0    0.0828   0.1361
+
+space = Space key (sim.cpp path), convert = one Convert() call #1 (pre.12 criterion), span = ConvertJpSpanSmart (77-set criterion)
+(base) = v1.2.0 pass count. diff = lines differing from baseline; dSpc/dTop3/dSpan = lines whose column differs.
+RESULT: OK - stat=0 is identical to the v1.2.0 baseline for every set

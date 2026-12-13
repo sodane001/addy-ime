@@ -1,0 +1,757 @@
+#pragma once
+#include <windows.h>
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <unordered_set>
+#include <algorithm>
+#include "Settings.h"
+
+#ifndef FELANG_REQ_CONV
+#define FELANG_REQ_CONV              0x00010000
+#define FELANG_REQ_RECONV            0x00020000
+#define FELANG_CMODE_MONORUBY        0x00000002
+#define FELANG_CMODE_NOPRUNING       0x00000004
+#define FELANG_CMODE_KATAKANAOUT     0x00000008
+#define FELANG_CMODE_HIRAGANAOUT     0x00000000
+#define FELANG_CMODE_HALFWIDTHOUT    0x00000010
+#define FELANG_CMODE_FULLWIDTHOUT    0x00000020
+#define FELANG_CMODE_MERGECAND       0x00001000
+#define FELANG_CMODE_ROMAN           0x00002000
+#define FELANG_CMODE_BESTFIRST       0x00004000
+#define FELANG_CMODE_USENOREVWORDS   0x00008000
+#define FELANG_CMODE_NONE            0x01000000
+#define FELANG_CMODE_PLAURALCLAUSE   0x02000000
+#define FELANG_CMODE_SINGLECONVERT   0x04000000
+#define FELANG_CMODE_AUTOMATIC       0x08000000
+#define FELANG_CMODE_PHRASEPREDICT   0x10000000
+#define FELANG_CMODE_CONVERSATION    0x20000000
+#define FELANG_CMODE_NOINVISIBLECHAR 0x40000000
+#endif
+
+#pragma pack(push, 1)
+struct ADDY_WDD {
+    WORD wDispPos;
+    union { WORD wReadPos; WORD wCompPos; };
+    WORD cchDisp;
+    union { WORD cchRead; WORD cchComp; };
+    DWORD WDD_nReserve1;
+    WORD nPos;
+    WORD fPhrase : 1;
+    WORD fAutoCorrect : 1;
+    WORD fNumericPrefix : 1;
+    WORD fUserRegistered : 1;
+    WORD fUnknown : 1;
+    WORD fRecentUsed : 1;
+    WORD : 10;
+    VOID* pReserved;
+};
+
+struct ADDY_MORRSLT {
+    DWORD dwSize;
+    WCHAR* pwchOutput;
+    WORD cchOutput;
+    union { WCHAR* pwchRead; WCHAR* pwchComp; };
+    union { WORD cchRead; WORD cchComp; };
+    WORD* pchInputPos;
+    WORD* pchOutputIdxWDD;
+    union { WORD* pchReadIdxWDD; WORD* pchCompIdxWDD; };
+    WORD* paMonoRubyPos;
+    ADDY_WDD* pWDD;
+    INT cWDD;
+    VOID* pPrivate;
+    WCHAR BLKBuff[1];
+};
+#pragma pack(pop)
+
+static const IID ADDY_IID_IFELanguage = {
+    0x019f7152, 0xe6db, 0x11d0, { 0x83, 0xc3, 0x00, 0xc0, 0x4f, 0xdd, 0xb8, 0x2e }
+};
+
+struct IAddyFELanguage : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE Open() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Close() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetJMorphResult(
+        DWORD dwRequest, DWORD dwCMode, INT cwchInput,
+        const WCHAR* pwchInput, DWORD* pfCInfo, ADDY_MORRSLT** ppResult) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetConversionModeCaps(DWORD* pdwCaps) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPhonetic(BSTR string, LONG start, LONG length, BSTR* phonetic) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetConversion(BSTR string, LONG start, LONG length, BSTR* result) = 0;
+};
+
+struct CandidateItem {
+    std::wstring text;
+    std::wstring annotation;
+    bool isUserWord = false;
+    bool isAutoEnglish = false;
+};
+
+class RomajiConverter {
+public:
+    RomajiConverter() { InitTable(); }
+
+    void Feed(wchar_t ch, std::wstring& romajiBuf, std::wstring& outKana) const {
+        if (ch >= L'A' && ch <= L'Z') {
+            ch = (wchar_t)(ch - L'A' + L'a');
+        }
+
+        if (ch == L'-') { FlushPendingN(romajiBuf, outKana); outKana += L"ー"; return; }
+        if (ch == L'.') { FlushPendingN(romajiBuf, outKana); outKana += L"。"; return; }
+        if (ch == L',') { FlushPendingN(romajiBuf, outKana); outKana += L"、"; return; }
+        if (ch == L'[') { FlushPendingN(romajiBuf, outKana); outKana += L"「"; return; }
+        if (ch == L']') { FlushPendingN(romajiBuf, outKana); outKana += L"」"; return; }
+        if (ch == L'/') { FlushPendingN(romajiBuf, outKana); outKana += L"・"; return; }
+        if (ch == L'!') { FlushPendingN(romajiBuf, outKana); outKana += L"！"; return; }
+        if (ch == L'?') { FlushPendingN(romajiBuf, outKana); outKana += L"？"; return; }
+
+        if (ch < L'a' || ch > L'z') {
+            FlushPendingN(romajiBuf, outKana);
+            outKana += ch;
+            return;
+        }
+
+        if (romajiBuf == L"n" && ch != L'a' && ch != L'i' && ch != L'u' && ch != L'e' && ch != L'o' && ch != L'y' && ch != L'n') {
+            outKana += L"ん";
+            romajiBuf.clear();
+        }
+
+        if (romajiBuf.size() == 1 && romajiBuf[0] == ch && ch != L'a' && ch != L'i' && ch != L'u' && ch != L'e' && ch != L'o' && ch != L'n') {
+            outKana += L"っ";
+            return;
+        }
+
+        romajiBuf += ch;
+
+        auto it = _table.find(romajiBuf);
+        if (it != _table.end()) {
+            outKana += it->second;
+            romajiBuf.clear();
+            return;
+        }
+
+        if (IsPrefix(romajiBuf)) {
+            return;
+        }
+
+        std::wstring last(1, ch);
+        auto it2 = _table.find(last);
+        if (it2 != _table.end()) {
+            outKana += romajiBuf.substr(0, romajiBuf.size() - 1);
+            outKana += it2->second;
+            romajiBuf.clear();
+        } else if (IsPrefix(last)) {
+            outKana += romajiBuf.substr(0, romajiBuf.size() - 1);
+            romajiBuf = last;
+        } else {
+            outKana += romajiBuf;
+            romajiBuf.clear();
+        }
+    }
+
+    void FlushPendingN(std::wstring& romajiBuf, std::wstring& outKana) const {
+        if (romajiBuf == L"n") {
+            outKana += L"ん";
+            romajiBuf.clear();
+        } else if (!romajiBuf.empty()) {
+            outKana += romajiBuf;
+            romajiBuf.clear();
+        }
+    }
+
+    void RebuildFromRaw(const std::wstring& rawAscii, std::wstring& outKana, std::wstring& outRomajiBuf) const {
+        outKana.clear();
+        outRomajiBuf.clear();
+        for (wchar_t c : rawAscii) {
+            Feed(c, outRomajiBuf, outKana);
+        }
+    }
+
+    // Returns true if ASCII string cleanly converts to pure Hiragana (no leftover ASCII chars)
+    bool ConvertsCleanlyToKana(const std::wstring& ascii, std::wstring& outKana) const {
+        if (ascii.empty()) return false;
+        std::wstring buf;
+        outKana.clear();
+        for (wchar_t c : ascii) {
+            if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || c == L'-')) return false;
+            Feed(c, buf, outKana);
+        }
+        FlushPendingN(buf, outKana);
+        if (outKana.empty()) return false;
+        for (wchar_t c : outKana) {
+            if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z')) return false;
+        }
+        return true;
+    }
+
+    static std::wstring HiraganaToKatakana(const std::wstring& s) {
+        std::wstring out;
+        out.reserve(s.size());
+        for (wchar_t c : s) {
+            if (c >= 0x3041 && c <= 0x3096) out += (wchar_t)(c + 0x60);
+            else out += c;
+        }
+        return out;
+    }
+
+private:
+    std::unordered_map<std::wstring, std::wstring> _table;
+    std::unordered_set<std::wstring> _prefixes;
+
+    void Add(const wchar_t* r, const wchar_t* k) {
+        std::wstring rs(r);
+        _table[rs] = k;
+        for (size_t i = 1; i < rs.size(); ++i) _prefixes.insert(rs.substr(0, i));
+    }
+
+    bool IsPrefix(const std::wstring& s) const { return _prefixes.find(s) != _prefixes.end(); }
+
+    void InitTable() {
+        Add(L"a", L"あ"); Add(L"i", L"い"); Add(L"u", L"う"); Add(L"e", L"え"); Add(L"o", L"お");
+        Add(L"ka", L"か"); Add(L"ki", L"き"); Add(L"ku", L"く"); Add(L"ke", L"け"); Add(L"ko", L"こ");
+        Add(L"sa", L"さ"); Add(L"si", L"し"); Add(L"shi", L"し"); Add(L"su", L"す"); Add(L"se", L"せ"); Add(L"so", L"そ");
+        Add(L"ta", L"た"); Add(L"ti", L"ち"); Add(L"chi", L"ち"); Add(L"tu", L"つ"); Add(L"tsu", L"つ"); Add(L"te", L"て"); Add(L"to", L"と");
+        Add(L"na", L"な"); Add(L"ni", L"に"); Add(L"nu", L"ぬ"); Add(L"ne", L"ね"); Add(L"no", L"の");
+        Add(L"ha", L"は"); Add(L"hi", L"ひ"); Add(L"hu", L"ふ"); Add(L"fu", L"ふ"); Add(L"he", L"へ"); Add(L"ho", L"ほ");
+        Add(L"ma", L"ま"); Add(L"mi", L"み"); Add(L"mu", L"む"); Add(L"me", L"め"); Add(L"mo", L"も");
+        Add(L"ya", L"や"); Add(L"yu", L"ゆ"); Add(L"yo", L"よ");
+        Add(L"ra", L"ら"); Add(L"ri", L"り"); Add(L"ru", L"る"); Add(L"re", L"れ"); Add(L"ro", L"ろ");
+        Add(L"wa", L"わ"); Add(L"wo", L"を"); Add(L"nn", L"ん"); Add(L"xn", L"ん");
+        Add(L"ga", L"が"); Add(L"gi", L"ぎ"); Add(L"gu", L"ぐ"); Add(L"ge", L"げ"); Add(L"go", L"ご");
+        Add(L"za", L"ざ"); Add(L"zi", L"じ"); Add(L"ji", L"じ"); Add(L"zu", L"ず"); Add(L"ze", L"ぜ"); Add(L"zo", L"ぞ");
+        Add(L"da", L"だ"); Add(L"di", L"ぢ"); Add(L"du", L"づ"); Add(L"de", L"で"); Add(L"do", L"ど");
+        Add(L"ba", L"ば"); Add(L"bi", L"び"); Add(L"bu", L"ぶ"); Add(L"be", L"べ"); Add(L"bo", L"ぼ");
+        Add(L"pa", L"ぱ"); Add(L"pi", L"ぴ"); Add(L"pu", L"ぷ"); Add(L"pe", L"ぺ"); Add(L"po", L"ぽ");
+
+        Add(L"kya", L"きゃ"); Add(L"kyu", L"きゅ"); Add(L"kyo", L"きょ");
+        Add(L"sya", L"しゃ"); Add(L"syu", L"しゅ"); Add(L"syo", L"しょ");
+        Add(L"sha", L"しゃ"); Add(L"shu", L"しゅ"); Add(L"sho", L"しょ"); Add(L"she", L"しぇ");
+        Add(L"tya", L"ちゃ"); Add(L"tyu", L"ちゅ"); Add(L"tyo", L"ちょ");
+        Add(L"cha", L"ちゃ"); Add(L"chu", L"ちゅ"); Add(L"cho", L"ちょ"); Add(L"che", L"ちぇ");
+        Add(L"cya", L"ちゃ"); Add(L"cyu", L"ちゅ"); Add(L"cyo", L"ちょ");
+        Add(L"nya", L"にゃ"); Add(L"nyu", L"にゅ"); Add(L"nyo", L"にょ");
+        Add(L"hya", L"ひゃ"); Add(L"hyu", L"ひゅ"); Add(L"hyo", L"ひょ");
+        Add(L"mya", L"みゃ"); Add(L"myu", L"みゅ"); Add(L"myo", L"みょ");
+        Add(L"rya", L"りゃ"); Add(L"ryu", L"りゅ"); Add(L"ryo", L"りょ");
+        Add(L"gya", L"ぎゃ"); Add(L"gyu", L"ぎゅ"); Add(L"gyo", L"ぎょ");
+        Add(L"zya", L"じゃ"); Add(L"zyu", L"じゅ"); Add(L"zyo", L"じょ");
+        Add(L"ja", L"じゃ"); Add(L"ju", L"じゅ"); Add(L"jo", L"じょ"); Add(L"je", L"じぇ");
+        Add(L"jya", L"じゃ"); Add(L"jyu", L"じゅ"); Add(L"jyo", L"じょ");
+        Add(L"bya", L"びゃ"); Add(L"byu", L"びゅ"); Add(L"byo", L"びょ");
+        Add(L"pya", L"ぴゃ"); Add(L"pyu", L"ぴゅ"); Add(L"pyo", L"ぴょ");
+
+        Add(L"fa", L"ふぁ"); Add(L"fi", L"ふぃ"); Add(L"fe", L"ふぇ"); Add(L"fo", L"ふぉ");
+        Add(L"va", L"ゔぁ"); Add(L"vi", L"ゔぃ"); Add(L"vu", L"ゔ"); Add(L"ve", L"ゔぇ"); Add(L"vo", L"ゔぉ");
+        Add(L"wi", L"うぃ"); Add(L"we", L"うぇ"); Add(L"wha", L"うぁ"); Add(L"whi", L"うぃ"); Add(L"whe", L"うぇ"); Add(L"who", L"うぉ");
+        Add(L"thi", L"てぃ"); Add(L"dhi", L"でぃ"); Add(L"twu", L"とぅ"); Add(L"dwu", L"どぅ");
+
+        Add(L"xa", L"ぁ"); Add(L"xi", L"ぃ"); Add(L"xu", L"ぅ"); Add(L"xe", L"ぇ"); Add(L"xo", L"ぉ");
+        Add(L"la", L"ぁ"); Add(L"li", L"ぃ"); Add(L"lu", L"ぅ"); Add(L"le", L"ぇ"); Add(L"lo", L"ぉ");
+        Add(L"xya", L"ゃ"); Add(L"xyu", L"ゅ"); Add(L"xyo", L"ょ");
+        Add(L"lya", L"ゃ"); Add(L"lyu", L"ゅ"); Add(L"lyo", L"ょ");
+        Add(L"xtu", L"っ"); Add(L"xtsu", L"っ"); Add(L"ltu", L"っ"); Add(L"ltsu", L"っ");
+        Add(L"xwa", L"ゎ"); Add(L"lwa", L"ゎ");
+    }
+};
+
+class DictionaryEngine {
+public:
+    DictionaryEngine() {
+        InitFallbackBuiltInDict();
+        InitEnglishDict();
+    }
+
+    ~DictionaryEngine() {
+        ReleaseMsIme();
+    }
+
+    void ReleaseMsIme() {
+        if (_feLang) {
+            _feLang->Close();
+            _feLang->Release();
+            _feLang = nullptr;
+        }
+        _feLangAttempted = false;
+    }
+
+    void EnsureLoaded(HINSTANCE hInst = nullptr) {
+        if (!_systemDictLoaded) {
+            LoadSystemDict(hInst);
+        }
+        ReloadUserDictIfChanged();
+    }
+
+    void LoadSystemDictFromPath(const std::wstring& path) {
+        LoadTsvDictFile(path, _systemDict, false);
+        _systemDictLoaded = true;
+    }
+
+    bool HasUserWord(const std::wstring& reading, const std::wstring& rawAscii) {
+        ReloadUserDictIfChanged();
+        if (!reading.empty() && _userDict.find(reading) != _userDict.end()) return true;
+        if (!rawAscii.empty() && _userDict.find(rawAscii) != _userDict.end()) return true;
+        return false;
+    }
+
+    bool IsEnglishWord(const std::wstring& word) const {
+        if (word.empty()) return false;
+        std::wstring lower = ToLower(word);
+        return _englishWords.find(lower) != _englishWords.end();
+    }
+
+    bool IsLikelyEnglish(const std::wstring& rawAscii) const {
+        if (rawAscii.empty()) return false;
+
+        bool hasUpper = false;
+        bool hasDigitOrSym = false;
+        std::wstring lower = ToLower(rawAscii);
+
+        for (wchar_t c : rawAscii) {
+            if (c >= L'A' && c <= L'Z') hasUpper = true;
+            else if ((c >= L'0' && c <= L'9') || c == L'_' || c == L'@' || c == L':') hasDigitOrSym = true;
+        }
+
+        if (hasUpper) return true;
+        if (hasDigitOrSym) return true;
+        if (_englishWords.find(lower) != _englishWords.end()) return true;
+
+        // Non-Japanese English patterns
+        if (lower.find(L'q') != std::wstring::npos) return true;
+        for (size_t i = 0; i < lower.size(); ++i) {
+            if (lower[i] == L'c' && i + 1 < lower.size()) {
+                wchar_t nxt = lower[i + 1];
+                if (nxt != L'h' && nxt != L'y' && nxt != L'c') return true;
+            }
+        }
+        static const wchar_t* kEnglishClusters[] = {
+            L"th", L"ph", L"gh", L"ck", L"wh", L"str", L"spr", L"scr",
+            L"pl", L"pr", L"tr", L"dr", L"cr", L"br", L"fr", L"gr",
+            L"bl", L"cl", L"fl", L"gl", L"sl", L"sp", L"st", L"sk", L"sw",
+            L"tion", L"ment", L"ness", L"able", L"ible", L"ing", L"ight", L"ould", L"ious", L"eous"
+        };
+        if (lower.size() >= 3) {
+            for (const wchar_t* pat : kEnglishClusters) {
+                if (lower.find(pat) != std::wstring::npos) return true;
+            }
+        }
+        return false;
+    }
+
+    // High-precision EN+JP inline mixed segment converter!
+    // e.g. "Windowsno" -> "Windowsの", "APIwoyobu" -> "APIを呼ぶ", "GitHubni" -> "GitHubに", "v0.3.0desu" -> "v0.3.0です"
+    bool TryMixedSegmentConvert(const std::wstring& rawAscii, bool useMsImeFallback, std::wstring& outMixed) {
+        if (rawAscii.size() < 3) return false;
+
+        // Try splitting rawAscii into [enPart][jpRomajiPart]
+        // Case A: Leading uppercase/camelCase/acronym/version token + trailing lowercase Japanese romaji
+        size_t bestSplit = 0;
+
+        // Find longest prefix that is an English word / acronym / version token where suffix cleanly converts to Hiragana
+        for (size_t split = rawAscii.size() - 1; split >= 2; --split) {
+            std::wstring prefix = rawAscii.substr(0, split);
+            std::wstring suffix = rawAscii.substr(split);
+
+            // Suffix must be lowercase letters (Japanese romaji)
+            bool suffixAllLower = true;
+            for (wchar_t c : suffix) {
+                if (!(c >= L'a' && c <= L'z')) { suffixAllLower = false; break; }
+            }
+            if (!suffixAllLower) continue;
+
+            // Prefix must be a strong English token:
+            // - starts with uppercase & is a known English word or acronym (2+ chars, e.g. Windows, GitHub, API, Addy, Python)
+            // - or contains digits (e.g. v0.3.0, Windows11)
+            // - or is a known English word of length >= 3 (e.g. python, github, hello, code)
+            bool prefixStrongEn = false;
+            bool prefixAllUpper = true;
+            bool prefixHasDigit = false;
+            for (wchar_t c : prefix) {
+                if (!(c >= L'A' && c <= L'Z')) prefixAllUpper = false;
+                if (c >= L'0' && c <= L'9') prefixHasDigit = true;
+            }
+
+            if (prefixAllUpper && prefix.size() >= 2) {
+                prefixStrongEn = true; // e.g., API, URL, IME, AI, PC
+            } else if (prefixHasDigit && prefix.size() >= 2 &&
+                       ((prefix.back() >= L'0' && prefix.back() <= L'9') || (prefix.back() >= L'A' && prefix.back() <= L'Z'))) {
+                prefixStrongEn = true; // e.g., v0.3.0, mp4, Windows11
+            } else if (IsEnglishWord(prefix) && (prefix.size() >= 3 || (prefix[0] >= L'A' && prefix[0] <= L'Z'))) {
+                prefixStrongEn = true; // e.g., Windows, GitHub, Addy, Python, hello, code
+            }
+
+            if (!prefixStrongEn) continue;
+
+            // Verify suffix cleanly converts to Hiragana AND is not itself an English suffix making prefix+suffix one English word
+            if (IsEnglishWord(rawAscii)) return false;
+
+            std::wstring jpKana;
+            if (_romajiHelper.ConvertsCleanlyToKana(suffix, jpKana) && !jpKana.empty()) {
+                bestSplit = split;
+                break;
+            }
+        }
+
+        if (bestSplit == 0) return false;
+
+        std::wstring enPart = rawAscii.substr(0, bestSplit);
+        std::wstring jpRomaji = rawAscii.substr(bestSplit);
+        std::wstring jpKana;
+        _romajiHelper.ConvertsCleanlyToKana(jpRomaji, jpKana);
+
+        // Convert the Japanese part (System dict / MS-IME / fallback to kana)
+        std::wstring jpConverted = jpKana;
+        auto sit = _systemDict.find(jpKana);
+        if (sit != _systemDict.end() && !sit->second.empty()) {
+            jpConverted = sit->second[0].text;
+        } else if (useMsImeFallback && jpKana.size() >= 2) {
+            std::wstring msTop;
+            QueryMsIme(jpKana, [&](const std::wstring& t, const std::wstring&) {
+                if (msTop.empty() && !t.empty()) msTop = t;
+            });
+            if (!msTop.empty()) jpConverted = msTop;
+        }
+
+        outMixed = enPart + jpConverted;
+        return true;
+    }
+
+    std::vector<CandidateItem> Convert(
+        const std::wstring& reading,
+        const std::wstring& rawAscii,
+        bool useMsImeFallback,
+        bool autoEnglishMix,
+        int maxCandidates) {
+
+        ReloadUserDictIfChanged();
+        std::vector<CandidateItem> result;
+        std::unordered_set<std::wstring> seen;
+
+        auto addCand = [&](const std::wstring& text, const std::wstring& ann, bool isUser, bool isAutoEn = false) {
+            if (text.empty()) return;
+            if (seen.insert(text).second) {
+                result.push_back({ text, ann, isUser, isAutoEn });
+            }
+        };
+
+        // 1. User Dictionary (ALWAYS HIGHEST PRIORITY!)
+        auto checkUser = [&](const std::wstring& key) {
+            if (key.empty()) return;
+            auto uit = _userDict.find(key);
+            if (uit != _userDict.end()) {
+                for (auto rit = uit->second.rbegin(); rit != uit->second.rend(); ++rit) {
+                    addCand(rit->text, rit->annotation, true, false);
+                }
+            }
+        };
+        checkUser(reading);
+        if (rawAscii != reading) checkUser(rawAscii);
+
+        // 2. High-precision Inline Mixed EN+JP Segment Conversion (e.g., "Windowsの", "APIを呼ぶ")
+        bool addedMixed = false;
+        if (autoEnglishMix && !rawAscii.empty()) {
+            std::wstring mixedText;
+            if (TryMixedSegmentConvert(rawAscii, useMsImeFallback, mixedText)) {
+                addCand(mixedText, L"日英混合", false, true);
+                addedMixed = true;
+            }
+        }
+
+        // 3. Standalone Auto English Detection
+        bool isEn = autoEnglishMix && !addedMixed && IsLikelyEnglish(rawAscii);
+        if (isEn) {
+            addCand(rawAscii, L"英語 (自動)", false, true);
+        }
+
+        // 4. Expanded System Dictionary (system_dict.tsv: Japanese + Emoji + Symbols + Kaomoji)
+        auto sit = _systemDict.find(reading);
+        if (sit != _systemDict.end()) {
+            for (const auto& item : sit->second) {
+                addCand(item.text, item.annotation, false, false);
+            }
+        }
+
+        // 5. Windows MS-IME IFELanguage fallback
+        if (useMsImeFallback && !reading.empty() && !isEn) {
+            QueryMsIme(reading, [&](const std::wstring& t, const std::wstring& a) {
+                addCand(t, a, false, false);
+            });
+        }
+
+        // 6. Katakana & Hiragana fallbacks
+        if (!reading.empty()) {
+            std::wstring kata = RomajiConverter::HiraganaToKatakana(reading);
+            if (kata != reading) {
+                addCand(kata, L"カタカナ", false, false);
+            }
+            addCand(reading, L"ひらがな", false, false);
+        }
+
+        // 7. Direct ASCII fallback
+        if (!rawAscii.empty() && rawAscii != reading) {
+            addCand(rawAscii, L"英字", false, false);
+        }
+
+        if ((int)result.size() > maxCandidates) {
+            result.resize(maxCandidates);
+        }
+        return result;
+    }
+
+    size_t GetTotalBuiltInWordCount() const {
+        size_t total = _englishWords.size();
+        for (const auto& kv : _systemDict) total += kv.second.size();
+        return total;
+    }
+
+private:
+    std::unordered_map<std::wstring, std::vector<CandidateItem>> _userDict;
+    std::unordered_map<std::wstring, std::vector<CandidateItem>> _systemDict;
+    std::unordered_set<std::wstring> _englishWords;
+    RomajiConverter _romajiHelper;
+    FILETIME _lastDictWrite = {};
+    bool _systemDictLoaded = false;
+    IAddyFELanguage* _feLang = nullptr;
+    bool _feLangAttempted = false;
+
+    static std::wstring ToLower(const std::wstring& s) {
+        std::wstring out;
+        out.reserve(s.size());
+        for (wchar_t c : s) {
+            if (c >= L'A' && c <= L'Z') out += (wchar_t)(c - L'A' + L'a');
+            else out += c;
+        }
+        return out;
+    }
+
+    void LoadSystemDict(HINSTANCE hInst) {
+        _systemDictLoaded = true;
+        std::vector<std::wstring> paths;
+        if (hInst) {
+            wchar_t dllPath[MAX_PATH] = {};
+            if (GetModuleFileNameW(hInst, dllPath, MAX_PATH) > 0) {
+                std::wstring p(dllPath);
+                size_t pos = p.find_last_of(L"\\/");
+                if (pos != std::wstring::npos) {
+                    paths.push_back(p.substr(0, pos + 1) + L"system_dict.tsv");
+                }
+            }
+        }
+        wchar_t pf[MAX_PATH] = {};
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROGRAM_FILES, nullptr, 0, pf))) {
+            paths.push_back(std::wstring(pf) + L"\\Addy IME\\system_dict.tsv");
+        }
+        for (const auto& path : paths) {
+            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                LoadTsvDictFile(path, _systemDict, false);
+                return;
+            }
+        }
+    }
+
+    static bool LoadTsvDictFile(
+        const std::wstring& path,
+        std::unordered_map<std::wstring, std::vector<CandidateItem>>& target,
+        bool isUser) {
+
+        HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile == INVALID_HANDLE_VALUE) return false;
+        DWORD size = GetFileSize(hFile, nullptr);
+        if (size == INVALID_FILE_SIZE || size > 32 * 1024 * 1024) { CloseHandle(hFile); return false; }
+        std::string utf8(size, '\0');
+        DWORD readBytes = 0;
+        ReadFile(hFile, &utf8[0], size, &readBytes, nullptr);
+        CloseHandle(hFile);
+
+        if (utf8.size() >= 3 && (unsigned char)utf8[0] == 0xEF && (unsigned char)utf8[1] == 0xBB && (unsigned char)utf8[2] == 0xBF) {
+            utf8.erase(0, 3);
+        }
+
+        if (isUser) target.clear();
+        std::wstring content = SettingsManager::Utf8ToWide(utf8);
+        std::wstringstream ss(content);
+        std::wstring line;
+        while (std::getline(ss, line)) {
+            if (!line.empty() && line.back() == L'\r') line.pop_back();
+            if (line.empty() || line[0] == L'#') continue;
+
+            std::vector<std::wstring> cols;
+            size_t start = 0;
+            while (true) {
+                size_t tab = line.find(L'\t', start);
+                if (tab == std::wstring::npos) { cols.push_back(line.substr(start)); break; }
+                cols.push_back(line.substr(start, tab - start));
+                start = tab + 1;
+            }
+            if (cols.size() >= 2 && !cols[0].empty() && !cols[1].empty()) {
+                std::wstring ann = (cols.size() >= 3 && !cols[2].empty()) ? cols[2] : (isUser ? L"ユーザー辞書" : L"");
+                target[cols[0]].push_back({ cols[1], ann, isUser, false });
+            }
+        }
+        return true;
+    }
+
+    void ReloadUserDictIfChanged() {
+        std::wstring path = SettingsManager::GetUserDictPath();
+        WIN32_FILE_ATTRIBUTE_DATA fad = {};
+        if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) return;
+        if (fad.ftLastWriteTime.dwLowDateTime == _lastDictWrite.dwLowDateTime &&
+            fad.ftLastWriteTime.dwHighDateTime == _lastDictWrite.dwHighDateTime) return;
+        _lastDictWrite = fad.ftLastWriteTime;
+        LoadTsvDictFile(path, _userDict, true);
+    }
+
+    void InitMsIme() {
+        if (_feLangAttempted) return;
+        _feLangAttempted = true;
+        CLSID clsid = {};
+        if (FAILED(CLSIDFromProgID(L"MSIME.Japan", &clsid))) return;
+        IAddyFELanguage* lang = nullptr;
+        if (SUCCEEDED(CoCreateInstance(clsid, nullptr, CLSCTX_INPROC_SERVER, ADDY_IID_IFELanguage, (void**)&lang)) && lang) {
+            if (SUCCEEDED(lang->Open())) _feLang = lang;
+            else lang->Release();
+        }
+    }
+
+    template<typename Fn>
+    void QueryMsIme(const std::wstring& reading, Fn&& addCand) {
+        InitMsIme();
+        if (!_feLang) return;
+
+        ADDY_MORRSLT* pRes = nullptr;
+        HRESULT hr = _feLang->GetJMorphResult(
+            FELANG_REQ_CONV,
+            FELANG_CMODE_PHRASEPREDICT | FELANG_CMODE_BESTFIRST | FELANG_CMODE_MERGECAND,
+            (INT)reading.size(), reading.c_str(), nullptr, &pRes);
+        if (SUCCEEDED(hr) && pRes) {
+            if (pRes->pwchOutput && pRes->cchOutput > 0) {
+                addCand(std::wstring(pRes->pwchOutput, pRes->cchOutput), L"");
+            }
+            CoTaskMemFree(pRes);
+        }
+
+        pRes = nullptr;
+        hr = _feLang->GetJMorphResult(
+            FELANG_REQ_CONV,
+            FELANG_CMODE_SINGLECONVERT | FELANG_CMODE_NOINVISIBLECHAR,
+            (INT)reading.size(), reading.c_str(), nullptr, &pRes);
+        if (SUCCEEDED(hr) && pRes) {
+            if (pRes->pwchOutput && pRes->cchOutput > 0) {
+                addCand(std::wstring(pRes->pwchOutput, pRes->cchOutput), L"");
+            }
+            CoTaskMemFree(pRes);
+        }
+
+        BSTR bIn = SysAllocStringLen(reading.c_str(), (UINT)reading.size());
+        if (bIn) {
+            BSTR bOut = nullptr;
+            if (SUCCEEDED(_feLang->GetConversion(bIn, 1, -1, &bOut)) && bOut) {
+                addCand(std::wstring(bOut, SysStringLen(bOut)), L"");
+                SysFreeString(bOut);
+            }
+            SysFreeString(bIn);
+        }
+    }
+
+    void InitFallbackBuiltInDict() {
+        // Minimal fallback if system_dict.tsv is missing
+        _systemDict[L"あでぃ"] = { { L"Addy IME", L"", false, false } };
+        _systemDict[L"にほんご"] = { { L"日本語", L"", false, false } };
+    }
+
+    void InitEnglishDict() {
+        static const wchar_t* kWords[] = {
+            // Everyday & General English (600+ words)
+            L"hello", L"world", L"yes", L"no", L"ok", L"okay", L"thank", L"thanks", L"sorry", L"please",
+            L"good", L"great", L"nice", L"best", L"better", L"bad", L"new", L"old", L"open", L"close",
+            L"save", L"load", L"start", L"stop", L"run", L"exit", L"quit", L"help", L"home", L"back",
+            L"next", L"prev", L"previous", L"first", L"last", L"add", L"edit", L"delete", L"remove", L"create",
+            L"make", L"copy", L"paste", L"cut", L"undo", L"redo", L"find", L"search", L"view", L"show",
+            L"hide", L"list", L"menu", L"item", L"page", L"text", L"word", L"words", L"line", L"lines",
+            L"name", L"type", L"mode", L"dark", L"light", L"auto", L"theme", L"color", L"black", L"white",
+            L"blue", L"green", L"red", L"yellow", L"orange", L"purple", L"pink", L"gray", L"grey", L"size",
+            L"width", L"height", L"top", L"left", L"right", L"bottom", L"center", L"middle", L"time", L"date",
+            L"day", L"week", L"month", L"year", L"today", L"tomorrow", L"yesterday", L"now", L"later", L"soon",
+            L"check", L"test", L"tests", L"pass", L"fail", L"fix", L"bug", L"bugs", L"error", L"errors",
+            L"warn", L"warning", L"info", L"debug", L"log", L"logs", L"note", L"notes", L"memo", L"todo",
+            L"done", L"ready", L"wait", L"true", L"false", L"null", L"none", L"all", L"any", L"some",
+            L"more", L"less", L"high", L"low", L"fast", L"slow", L"easy", L"hard", L"simple", L"smart",
+            L"free", L"pro", L"dev", L"beta", L"alpha", L"stable", L"latest", L"final", L"draft", L"sample",
+            L"example", L"demo", L"guide", L"manual", L"docs", L"readme", L"license", L"about", L"contact", L"support",
+            L"share", L"send", L"receive", L"reply", L"forward", L"upload", L"download", L"sync", L"backup", L"restore",
+            L"import", L"export", L"print", L"scan", L"zoom", L"focus", L"blur", L"hover", L"active", L"enable",
+            L"disable", L"enabled", L"disabled", L"allow", L"deny", L"block", L"accept", L"reject", L"cancel", L"confirm",
+            L"apply", L"reset", L"clear", L"refresh", L"reload", L"retry", L"skip", L"continue", L"finish", L"complete",
+            L"success", L"failed", L"pending", L"running", L"paused", L"stopped", L"online", L"offline", L"public", L"private",
+            L"shared", L"personal", L"work", L"team", L"group", L"member", L"owner", L"manager", L"leader", L"client",
+            L"customer", L"partner", L"vendor", L"company", L"office", L"project", L"task", L"tasks", L"issue", L"issues",
+            L"ticket", L"plan", L"goal", L"roadmap", L"sprint", L"review", L"report", L"summary", L"detail", L"details",
+            L"status", L"progress", L"result", L"results", L"score", L"rank", L"rate", L"count", L"total", L"average",
+            L"min", L"max", L"limit", L"range", L"scale", L"level", L"grade", L"point", L"points", L"step",
+            L"steps", L"stage", L"phase", L"order", L"sort", L"filter", L"query", L"match", L"exact", L"fuzzy",
+            L"prefix", L"suffix", L"index", L"table", L"row", L"rows", L"column", L"columns", L"cell", L"field",
+            L"value", L"values", L"label", L"title", L"header", L"footer", L"sidebar", L"navbar", L"toolbar", L"banner",
+            L"card", L"badge", L"chip", L"tag", L"tags", L"link", L"links", L"image", L"images", L"photo",
+            L"video", L"audio", L"music", L"sound", L"voice", L"movie", L"stream", L"live", L"play", L"pause",
+            L"record", L"volume", L"mute", L"screen", L"display", L"monitor", L"camera", L"mic", L"speaker", L"battery",
+            L"power", L"sleep", L"wake", L"lock", L"unlock", L"login", L"logout", L"signin", L"signup", L"register",
+            L"account", L"profile", L"avatar", L"email", L"mail", L"inbox", L"chat", L"message", L"comment", L"post",
+            L"like", L"follow", L"friend", L"notify", L"alert", L"popup", L"toast", L"modal", L"dialog", L"window",
+            L"panel", L"frame", L"border", L"margin", L"padding", L"shadow", L"radius", L"grid", L"flex", L"layout",
+            L"style", L"styles", L"design", L"brand", L"logo", L"icon", L"icons", L"font", L"fonts", L"emoji",
+            L"symbol", L"symbols", L"arrow", L"star", L"heart", L"check", L"cross", L"plus", L"minus", L"equal",
+
+            // Tech, OS, Programming & Services
+            L"addy", L"ime", L"app", L"apps", L"soft", L"software", L"hardware", L"device", L"tool", L"tools",
+            L"code", L"coding", L"coder", L"script", L"build", L"builder", L"clean", L"setup", L"install", L"installer",
+            L"uninstall", L"update", L"upgrade", L"patch", L"release", L"version", L"config", L"setting", L"settings", L"option",
+            L"options", L"default", L"custom", L"preset", L"user", L"users", L"admin", L"guest", L"root", L"sudo",
+            L"password", L"passwd", L"secret", L"token", L"oauth", L"jwt", L"auth", L"key", L"keys", L"shortcut",
+            L"hotkey", L"enter", L"return", L"shift", L"ctrl", L"alt", L"space", L"tab", L"esc", L"escape",
+            L"backspace", L"insert", L"click", L"press", L"scroll", L"drag", L"drop", L"input", L"output", L"stdin",
+            L"stdout", L"stderr", L"read", L"write", L"append", L"file", L"files", L"folder", L"folders", L"path",
+            L"dir", L"directory", L"disk", L"drive", L"mount", L"cloud", L"local", L"remote", L"host", L"hostname",
+            L"domain", L"port", L"http", L"https", L"www", L"url", L"uri", L"web", L"site", L"website",
+            L"browser", L"cookie", L"session", L"cache", L"proxy", L"gateway", L"router", L"switch", L"modem", L"network",
+            L"internet", L"wifi", L"lan", L"wan", L"vpn", L"dns", L"dhcp", L"ip", L"ipv4", L"ipv6",
+            L"tcp", L"udp", L"ssh", L"ftp", L"sftp", L"ssl", L"tls", L"cert", L"ping", L"curl",
+            L"wget", L"api", L"rest", L"graphql", L"grpc", L"webhook", L"socket", L"sdk", L"cli", L"gui",
+            L"tui", L"ui", L"ux", L"os", L"pc", L"cpu", L"gpu", L"npu", L"ram", L"rom",
+            L"ssd", L"hdd", L"nvme", L"usb", L"hdmi", L"bios", L"uefi", L"kernel", L"driver", L"service",
+            L"daemon", L"process", L"thread", L"async", L"await", L"sync", L"mutex", L"event", L"signal", L"pipe",
+            L"html", L"css", L"scss", L"sass", L"less", L"js", L"ts", L"jsx", L"tsx", L"wasm",
+            L"json", L"xml", L"yaml", L"yml", L"toml", L"ini", L"env", L"csv", L"tsv", L"sql",
+            L"nosql", L"db", L"mysql", L"postgres", L"sqlite", L"redis", L"mongo", L"pdf", L"png", L"jpg",
+            L"jpeg", L"gif", L"svg", L"webp", L"ico", L"bmp", L"mp3", L"mp4", L"wav", L"mkv",
+            L"avi", L"mov", L"zip", L"tar", L"gz", L"rar", L"exe", L"dll", L"lib", L"msi",
+            L"iso", L"dmg", L"apk", L"ipa", L"deb", L"rpm", L"md", L"txt", L"log", L"doc",
+            L"docx", L"xls", L"xlsx", L"ppt", L"pptx", L"git", L"github", L"gitlab", L"bitbucket", L"commit",
+            L"push", L"pull", L"fetch", L"merge", L"rebase", L"branch", L"checkout", L"clone", L"fork", L"stash",
+            L"diff", L"blame", L"npm", L"npx", L"yarn", L"pnpm", L"node", L"nodejs", L"deno", L"bun",
+            L"react", L"vue", L"nuxt", L"next", L"nextjs", L"svelte", L"angular", L"astro", L"vite", L"webpack",
+            L"tailwind", L"bootstrap", L"python", L"pip", L"venv", L"conda", L"django", L"flask", L"fastapi", L"pandas",
+            L"numpy", L"pytorch", L"rust", L"cargo", L"crate", L"go", L"golang", L"java", L"maven", L"gradle",
+            L"spring", L"kotlin", L"swift", L"xcode", L"dart", L"flutter", L"dotnet", L"csharp", L"wpf", L"winui",
+            L"cpp", L"cmake", L"make", L"ninja", L"clang", L"gcc", L"mingw", L"llvm", L"msvc", L"msbuild",
+            L"docker", L"compose", L"k8s", L"helm", L"terraform", L"ansible", L"aws", L"gcp", L"azure", L"vercel",
+            L"netlify", L"cloudflare", L"firebase", L"supabase", L"heroku", L"linux", L"ubuntu", L"debian", L"fedora", L"arch",
+            L"windows", L"win", L"powershell", L"bash", L"zsh", L"fish", L"cmd", L"wsl", L"macos", L"mac",
+            L"android", L"ios", L"ipados", L"iphone", L"ipad", L"macbook", L"pixel", L"surface", L"chrome", L"edge",
+            L"firefox", L"safari", L"brave", L"opera", L"google", L"apple", L"microsoft", L"amazon", L"meta", L"nvidia",
+            L"amd", L"intel", L"openai", L"anthropic", L"gemini", L"claude", L"chatgpt", L"copilot", L"youtube", L"twitter",
+            L"discord", L"slack", L"notion", L"obsidian", L"figma", L"canva", L"adobe", L"photoshop", L"excel", L"word",
+            L"powerpoint", L"outlook", L"teams", L"zoom", L"meet", L"drive", L"gmail", L"calendar", L"maps", L"vscode",
+            L"cursor", L"vim", L"neovim", L"emacs", L"server", L"client", L"backend", L"frontend", L"fullstack", L"mobile",
+            L"desktop", L"native", L"hybrid", L"plugin", L"addon", L"extension", L"module", L"package", L"library", L"framework",
+            L"engine", L"runtime", L"compiler", L"linker", L"parser", L"lexer", L"ast", L"queue", L"stack", L"heap",
+            L"tree", L"graph", L"hash", L"map", L"set", L"vector", L"array", L"slice", L"buffer", L"stream",
+            L"class", L"struct", L"enum", L"union", L"trait", L"interface", L"func", L"function", L"method", L"lambda",
+            L"closure", L"const", L"static", L"final", L"virtual", L"override", L"public", L"private", L"protected", L"internal",
+            L"import", L"export", L"from", L"as", L"try", L"catch", L"throw", L"finally", L"switch", L"case",
+            L"break", L"continue", L"while", L"for", L"foreach", L"if", L"else", L"string", L"int", L"uint",
+            L"long", L"float", L"double", L"bool", L"char", L"byte", L"void", L"var", L"let", L"auto",
+            L"model", L"data", L"state", L"store", L"action", L"reducer", L"hook", L"context", L"props", L"component"
+        };
+        for (const wchar_t* w : kWords) {
+            _englishWords.insert(w);
+        }
+    }
+};
