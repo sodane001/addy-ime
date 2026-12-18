@@ -1,0 +1,944 @@
+#pragma once
+// Addy IME v1.2.1: statistical whole-sentence conversion engine.
+//
+// A word lattice is built over the reading from addy_stat.bin (every homophone with its part of speech and
+// frequency cost) and the path minimising  sum(word cost) + sum(connection cost(prev.rid, next.lid))  is found
+// with Viterbi. Clause (bunsetsu) boundaries come from the compiled segmenter rules.
+// The model data is the Mozc OSS dictionary + connection matrix (see dict/src/build_v121_stat.py and TERMS).
+//
+// Unlike the heuristic lattice in Dictionary.h (ViterbiDecode: one top candidate per reading, cost = f(length)),
+// this lattice knows how frequent each word is and which parts of speech follow each other.
+#include <windows.h>
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <cwchar>
+#include <deque>
+#include <string>
+#include <string_view>
+#include <vector>
+#include "Prior.h"
+
+#pragma pack(push, 1)
+struct AddyStatHeader {
+    char magic[4]; // "ADST"
+    uint32_t version;
+    uint32_t posCount;
+    uint32_t keyCount;
+    uint32_t tokenCount;
+    uint32_t connOffset;
+    uint32_t rowClassOffset;
+    uint32_t rowBitsOffset;
+    uint32_t rowClassCount;
+    uint32_t posGroupOffset;
+    uint32_t keyIndexOffset;
+    uint32_t tokenOffset;
+    uint32_t keyPoolOffset;
+    uint32_t surfPoolOffset;
+    uint32_t fileSize;
+    uint32_t reserved;
+};
+
+struct AddyStatKeyRecord {
+    uint32_t keyOff;     // wchar_t units into the key pool
+    uint16_t keyLen;
+    uint16_t tokenCount;
+    uint32_t tokenStart;
+};
+
+struct AddyStatToken {
+    uint16_t lid;
+    uint16_t rid;
+    int16_t cost;
+    uint16_t surfLen;
+    uint32_t surfOff;    // wchar_t units into the surface pool
+};
+#pragma pack(pop)
+
+class MappedStatDict {
+public:
+    // Coarse part-of-speech groups (POS_GROUPS in build_v121_stat.py).
+    enum Group : uint8_t {
+        G_BOS = 0, G_OTHER, G_FILLER, G_ADVERB, G_AUX, G_PARTICLE, G_VERB, G_VERB_DEP, G_VERB_SUFFIX,
+        G_NOUN, G_NOUN_SUFFIX, G_NUMBER, G_NOUN_DEP, G_ADJ, G_ADJ_DEP, G_ADJ_SUFFIX,
+        G_INTERJ, G_CONJ, G_PREFIX, G_SYMBOL, G_ADNOMINAL, G_PROPER, G_SAHEN, G_NA_ADJ, G_PRONOUN, G_ADV_NOUN
+    };
+    // POS ids of the bundled id.def (asserted by build_v121_stat.py).
+    static constexpr uint16_t kIdNoun = 1851;     // 名詞,一般
+    static constexpr uint16_t kIdNumber = 2044;   // 名詞,数,アラビア数字
+    static constexpr uint16_t kIdAlpha = 2643;    // 記号,アルファベット
+    static constexpr uint16_t kIdSymbol = 2644;   // 記号,一般
+    static constexpr uint16_t kIdExclaim = 2645;  // 記号,句点 "!"
+    static constexpr uint16_t kIdQuestion = 2648; // 記号,句点 "?"
+
+    MappedStatDict() = default;
+    ~MappedStatDict() { Close(); }
+    MappedStatDict(const MappedStatDict&) = delete;
+    MappedStatDict& operator=(const MappedStatDict&) = delete;
+
+    bool Open(const std::wstring& path) {
+        Close();
+        _hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (_hFile == INVALID_HANDLE_VALUE) return false;
+        LARGE_INTEGER fsz = {};
+        if (!GetFileSizeEx(_hFile, &fsz) || fsz.QuadPart < (LONGLONG)sizeof(AddyStatHeader) || fsz.QuadPart > 0x7FFFFFFF) {
+            Close(); return false;
+        }
+        size_t fileSize = (size_t)fsz.QuadPart;
+        _hMap = CreateFileMappingW(_hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        if (!_hMap) { Close(); return false; }
+        _base = static_cast<const uint8_t*>(MapViewOfFile(_hMap, FILE_MAP_READ, 0, 0, 0));
+        if (!_base) { Close(); return false; }
+
+        const auto* h = reinterpret_cast<const AddyStatHeader*>(_base);
+        const uint64_t n = h->posCount;
+        const uint64_t rowBytes = (n + 7) / 8;
+        bool ok = std::memcmp(h->magic, "ADST", 4) == 0 && h->version == 1 && h->fileSize == fileSize &&
+                  n >= 2672 && n <= 4096 && h->keyCount > 0 && h->rowClassCount > 0 &&
+                  (uint64_t)h->connOffset + n * n * 2 <= fileSize &&
+                  (uint64_t)h->rowClassOffset + n * 2 <= fileSize &&
+                  (uint64_t)h->rowBitsOffset + (uint64_t)h->rowClassCount * rowBytes <= fileSize &&
+                  (uint64_t)h->posGroupOffset + n <= fileSize &&
+                  (uint64_t)h->keyIndexOffset + (uint64_t)h->keyCount * sizeof(AddyStatKeyRecord) <= fileSize &&
+                  (uint64_t)h->tokenOffset + (uint64_t)h->tokenCount * sizeof(AddyStatToken) <= fileSize &&
+                  h->keyPoolOffset <= h->surfPoolOffset && h->surfPoolOffset <= fileSize;
+        if (!ok) { Close(); return false; }
+
+        _n = (uint32_t)n;
+        _rowBytes = (uint32_t)rowBytes;
+        _rowClassCount = h->rowClassCount;
+        _keyCount = h->keyCount;
+        _tokenCount = h->tokenCount;
+        _conn = reinterpret_cast<const int16_t*>(_base + h->connOffset);
+        _rowClass = reinterpret_cast<const uint16_t*>(_base + h->rowClassOffset);
+        _rowBits = _base + h->rowBitsOffset;
+        _groups = _base + h->posGroupOffset;
+        _index = reinterpret_cast<const AddyStatKeyRecord*>(_base + h->keyIndexOffset);
+        _tokens = reinterpret_cast<const AddyStatToken*>(_base + h->tokenOffset);
+        _keyPool = reinterpret_cast<const wchar_t*>(_base + h->keyPoolOffset);
+        _keyPoolLen = (h->surfPoolOffset - h->keyPoolOffset) / 2;
+        _surfPool = reinterpret_cast<const wchar_t*>(_base + h->surfPoolOffset);
+        _surfPoolLen = (uint32_t)((fileSize - h->surfPoolOffset) / 2);
+        // Optional section (header.reserved = its offset): u16 prefixPenalty[N], u16 suffixPenalty[N] from boundary.def.
+        _prefixPen = _suffixPen = nullptr;
+        if (h->reserved >= sizeof(AddyStatHeader) && (uint64_t)h->reserved + n * 4 <= h->keyPoolOffset) {
+            _prefixPen = reinterpret_cast<const uint16_t*>(_base + h->reserved);
+            _suffixPen = _prefixPen + n;
+        }
+        return true;
+    }
+
+    void Close() {
+        if (_base) { UnmapViewOfFile(_base); _base = nullptr; }
+        if (_hMap) { CloseHandle(_hMap); _hMap = nullptr; }
+        if (_hFile != INVALID_HANDLE_VALUE) { CloseHandle(_hFile); _hFile = INVALID_HANDLE_VALUE; }
+        _conn = nullptr; _rowClass = nullptr; _rowBits = nullptr; _groups = nullptr;
+        _index = nullptr; _tokens = nullptr; _keyPool = nullptr; _surfPool = nullptr;
+        _prefixPen = _suffixPen = nullptr;
+        _n = _rowBytes = _rowClassCount = _keyCount = _tokenCount = _keyPoolLen = _surfPoolLen = 0;
+    }
+
+    bool IsOpen() const { return _base != nullptr; }
+    uint32_t PosCount() const { return _n; }
+    uint32_t KeyCount() const { return _keyCount; }
+    uint32_t TokenCount() const { return _tokenCount; }
+
+    int Conn(uint16_t rid, uint16_t lid) const {
+        if (rid >= _n || lid >= _n) return 10000;
+        return _conn[(size_t)rid * _n + lid];
+    }
+    // True when a clause (bunsetsu) boundary lies between a word ending in `rid` and a word starting with `lid`.
+    bool IsBoundary(uint16_t rid, uint16_t lid) const {
+        if (rid >= _n || lid >= _n) return true;
+        uint16_t rc = _rowClass[rid];
+        if (rc >= _rowClassCount) return true;
+        const uint8_t* row = _rowBits + (size_t)rc * _rowBytes;
+        return ((row[lid >> 3] >> (lid & 7)) & 1) != 0;
+    }
+    uint8_t GroupOf(uint16_t id) const { return id < _n ? _groups[id] : (uint8_t)G_OTHER; }
+    // Sentence-edge penalties (Mozc boundary.def): extra cost of a word that starts / ends the whole input.
+    bool HasEdgePenalties() const { return _prefixPen != nullptr; }
+    int PrefixPenalty(uint16_t lid) const { return (_prefixPen && lid < _n) ? _prefixPen[lid] : 0; }
+    int SuffixPenalty(uint16_t rid) const { return (_suffixPen && rid < _n) ? _suffixPen[rid] : 0; }
+
+    // Common-prefix cursor over the sorted key index: [lo, hi) = every key that starts with the prefix so far.
+    struct Cursor { uint32_t lo = 0, hi = 0, depth = 0; };
+    Cursor Root() const { Cursor c; c.lo = 0; c.hi = _keyCount; c.depth = 0; return c; }
+
+    // Extends the prefix by one character. Returns false when no key has the new prefix.
+    bool Advance(Cursor& c, wchar_t ch) const {
+        uint32_t lo = c.lo, hi = c.hi;
+        if (lo < hi && _index[lo].keyLen == c.depth) ++lo; // the exact key sorts first; it has no next character
+        uint32_t a = lo, b = hi;
+        while (a < b) {
+            uint32_t m = a + (b - a) / 2;
+            if (KeyChar(m, c.depth) < ch) a = m + 1; else b = m;
+        }
+        uint32_t first = a;
+        b = hi;
+        while (a < b) {
+            uint32_t m = a + (b - a) / 2;
+            if (KeyChar(m, c.depth) <= ch) a = m + 1; else b = m;
+        }
+        c.lo = first; c.hi = a; ++c.depth;
+        return first < a;
+    }
+
+    // Tokens of the key equal to the current prefix (nullptr when the prefix is not itself a key).
+    const AddyStatToken* Exact(const Cursor& c, uint32_t& count) const {
+        count = 0;
+        if (c.lo >= c.hi || c.depth == 0) return nullptr;
+        const auto& rec = _index[c.lo];
+        if (rec.keyLen != c.depth) return nullptr;
+        if ((uint64_t)rec.tokenStart + rec.tokenCount > _tokenCount) return nullptr;
+        count = rec.tokenCount;
+        return _tokens + rec.tokenStart;
+    }
+
+    const AddyStatToken* Lookup(std::wstring_view key, uint32_t& count) const {
+        count = 0;
+        if (!IsOpen() || key.empty()) return nullptr;
+        Cursor c = Root();
+        for (wchar_t ch : key) if (!Advance(c, ch)) return nullptr;
+        return Exact(c, count);
+    }
+
+    std::wstring_view Surface(const AddyStatToken& t) const {
+        if ((uint64_t)t.surfOff + t.surfLen > _surfPoolLen) return std::wstring_view();
+        return std::wstring_view(_surfPool + t.surfOff, t.surfLen);
+    }
+
+private:
+    wchar_t KeyChar(uint32_t idx, uint32_t depth) const {
+        const auto& rec = _index[idx];
+        if (depth >= rec.keyLen || (uint64_t)rec.keyOff + depth >= _keyPoolLen) return 0;
+        return _keyPool[rec.keyOff + depth];
+    }
+
+    HANDLE _hFile = INVALID_HANDLE_VALUE;
+    HANDLE _hMap = nullptr;
+    const uint8_t* _base = nullptr;
+    const int16_t* _conn = nullptr;
+    const uint16_t* _rowClass = nullptr;
+    const uint8_t* _rowBits = nullptr;
+    const uint8_t* _groups = nullptr;
+    const AddyStatKeyRecord* _index = nullptr;
+    const AddyStatToken* _tokens = nullptr;
+    const wchar_t* _keyPool = nullptr;
+    const wchar_t* _surfPool = nullptr;
+    const uint16_t* _prefixPen = nullptr;
+    const uint16_t* _suffixPen = nullptr;
+    uint32_t _n = 0, _rowBytes = 0, _rowClassCount = 0, _keyCount = 0, _tokenCount = 0, _keyPoolLen = 0, _surfPoolLen = 0;
+};
+
+// A word injected into the lattice from outside the model: user dictionary, learned words, curated new words.
+struct StatExtraWord {
+    size_t start = 0;
+    size_t len = 0;
+    std::wstring surface;
+    uint16_t lid = MappedStatDict::kIdNoun;
+    uint16_t rid = MappedStatDict::kIdNoun;
+    int cost = 3000;
+    uint8_t source = 1; // StatLattice::SRC_*
+};
+
+struct StatWord {
+    size_t start = 0, end = 0;
+    std::wstring surface;
+    uint16_t lid = 0, rid = 0;
+    int wcost = 0;
+    uint8_t source = 0;
+};
+
+struct StatSegment {
+    size_t start = 0, end = 0; // reading offsets
+    std::wstring reading;
+    std::wstring surface;
+    bool hasUserWord = false;
+    size_t firstWord = 0, wordCount = 0; // into StatResult::words
+};
+
+struct StatResult {
+    int cost = 0;
+    std::vector<StatWord> words;
+    std::vector<StatSegment> segments;
+    std::wstring Text() const { std::wstring t; for (const auto& w : words) t += w.surface; return t; }
+};
+
+class StatLattice {
+public:
+    enum : uint8_t { SRC_DICT = 0, SRC_USER = 1, SRC_LEARN = 2, SRC_EXTRA = 3, SRC_UNKNOWN = 4, SRC_RUN = 5, SRC_VOCAB = 6 };
+    static constexpr int kInf = 1 << 29;
+    static constexpr size_t kMaxReading = 120;
+    static constexpr size_t kMaxWordLen = 40;
+    bool edgePenalties = true; // apply boundary.def prefix / suffix penalties at the ends of the reading
+    // v1.2.7 (seg127): context-dependent connection adjustments (0 = off).
+    //  omitPen: a noun directly followed by an independent verb / adjective whose reading starts with the kana of a
+    //    particle (高速|運んでいた for こうそくはこんでいた, 妹|似合いました): the particle was most likely typed.
+    //  counterVerb: a counter directly followed by an independent verb (三合|炊く, 七分|焼く) costs this much less.
+    int omitPen = 0;
+    int omitMask = 1;   // which particle kana: 1 は, 2 が, 4 に, 8 で, 16 と, 32 も
+    int omitNN = 0;     // the same, smaller, for a noun followed by a noun / prefix starting with は (先週|初間に -> 先週は|妻に)
+    int counterVerb = 0;
+    std::vector<char> numEnd; // counterVerb applies only where numEnd[pos] (the end of a numeral phrase) is set
+    // v1.2.8 (seg128): a content word right after a noun whose reading starts with a particle (連休|歯医者, 消費税|刃物,
+    //  キャップ|トラベル, 手洗い|当該) costs absorbPen more - but only where that particle can really be read there: a
+    //  content word of absorbMinLen kana or more starts right after it (連休は|医者, 消費税は|物, キャップと|ラベル). Without
+    //  that word the reading has no particle to lose (午後|半休: no word starts with ん; 本日|発送: none with っ).
+    //  absorbMask: bit k = kAbsorbParticles[k] (Dictionary::StatDecode turns on は only: と / も cost more than they gained);
+    //  absorbPrev / absorbNext: MappedStatDict groups (bit = group) of the noun before and of the word that absorbs the particle.
+    int absorbPen = 0;
+    int absorbMask = 0;
+    uint32_t absorbPrev = 0, absorbNext = 0;
+    int absorbMinLen = 2;
+    // v1.2.9 (seg129 bit 2): a prefix for numerals (接頭詞,数接続: 約, 第, 計) directly before a word that is no numeral
+    // costs numPrefixPen more (一週間|は|約|初雪 for いっしゅうかんはやくはつゆき). 0 = off.
+    int numPrefixPen = 0;
+    static constexpr std::wstring_view kAbsorbParticles[] = { L"は", L"が", L"を", L"に", L"で", L"と", L"も", L"や", L"へ", L"から", L"まで", L"より" };
+    // v1.2.8 (pref128): word priors on the model's own tokens (all 0 = off; see WordPrior).
+    // Proper nouns: Mozc's costs come from web / news text, where rare place and company names stand for themselves;
+    // in everyday sentences the same readings are common words (かった|店 -> 刈田店, どこも -> ドコモ, さんわ -> 三和).
+    //  properPen[c]: added to proper nouns (c = 0 名詞,固有名詞,一般 / 1 人名 / 2 地域 / 3 組織) whose model cost is at
+    //    least properMinCost (famous names such as 京都 821, 長崎 2007 keep theirs).
+    int properPen[4] = {0, 0, 0, 0};
+    int properMinCost = 0;
+    //  properRelief: no penalty for a person's name when the reading goes on with a name suffix (佐藤|さん, 花屋|さん,
+    //    田中|さま; not 氏: し is too ambiguous - 森|氏 for も|利子).
+    bool properRelief = false;
+    //  properMinLen: shorter spellings keep their cost (英 / 米 / 日 in 英作文, 米軍: abbreviations inside compounds).
+    //  properTwin: bit c = class c is penalised only where the same spelling is also a common word at this reading
+    //    (月末 as a surname next to the noun 月末, 森 next to 森).
+    size_t properMinLen = 0;
+    int properTwin = 0;
+    //  properFamous: subtracted from a surname in Kanji whose model cost is below properFamousMax (佐藤 2678, 鈴木 2672):
+    //    the model's connections into 人名 are dear (の|佐藤 +2378 against の|砂糖 +401), so 営業部の佐藤まで,
+    //    お電話した佐藤です come out as 砂糖.
+    int properFamous = 0;
+    int properFamousMax = 0;
+    // Honorific お / ご (the reading of these tokens starts with お / ご):
+    //  honorVerbPen: a verb's 連用形, a conjunction or a particle that itself starts with お (及び / および) directly
+    //    before です / ください / になる: only the honorific お + 連用形 stands there (課長がお呼びです, お呼びください),
+    //    so the お is the prefix.
+    //  honorKanjiPen: a prefix compound spelt with 御 where the reading has ご (御指摘, 御意見: 接頭詞 御): ご指摘.
+    //  honorKanaPen: a prefix compound お / ご + Katakana (おクルマ): the noun in its usual spelling (お|車).
+    int honorVerbPen = 0;
+    int honorKanjiPen = 0;
+    int honorKanaPen = 0;
+    // v1.2.8 (vocab128): the cost of a curated everyday word (SRC_VOCAB extra, see VocabCost) that spans reading
+    // [s, t): vocabMargin below the cheapest path of two or more model words over exactly [s, t) (研修|書 for
+    // けんしゅうしょ, ご|要件 for ごようけん), at most vocabMax (a nonsense split may cost far more), at least vocabMin,
+    // and never below a common model word of the same reading (cost < vocabOrd, not a proper noun) + vocabKeep: the
+    // list adds words, it does not push out the ones the model already ranks (香辛料 stays before 更新料).
+    // Nor below a path that reads the span as a predicate or across a particle (合わせ|ず for 合わせ酢, いれ|ば for
+    // 入れ歯, 赤|や黄色 for 焼き色) + vocabPredKeep when that path is the cheapest split or within vocabPredSlack of
+    // it: such a reading recurs in sentences (目を合わせずに).
+    int vocabMargin = 0, vocabMax = 0, vocabMin = 0, vocabKeep = 0, vocabOrd = 0, vocabPredKeep = 0, vocabPredSlack = 0;
+    // v1.2.9 (prior129): everyday word priors (Prior.h), their delta scaled by priorScale percent (0 = off).
+    int priorScale = 0;
+    //  priorStartOnly: only where the reading before the span ends in a particle's kana or punctuation (or the input
+    //  starts there), so not as the second element of a compound (凍結防止, 牛乳生産).
+    bool priorStartOnly = false;
+
+    struct Node {
+        uint32_t start = 0, end = 0;
+        uint16_t lid = 0, rid = 0;
+        int32_t wcost = 0;
+        const wchar_t* surf = nullptr;
+        uint32_t surfLen = 0;
+        int32_t fwd = kInf;  // best cost from BOS through this node (inclusive)
+        int32_t bwd = kInf;  // best cost from the end of this node to EOS (exclusive of this node)
+        int32_t prev = -1;
+        uint8_t source = SRC_DICT;
+    };
+
+    static bool IsHiragana(wchar_t c) { return (c >= 0x3041 && c <= 0x3096) || c == 0x30FC; }
+    static bool IsKatakana(wchar_t c) { return (c >= 0x30A1 && c <= 0x30FA) || c == 0x30FC; }
+    static bool IsKanji(wchar_t c) { return (c >= 0x4E00 && c <= 0x9FFF) || c == 0x3005; }
+    static bool IsDigit(wchar_t c) { return c >= L'0' && c <= L'9'; }
+    static bool IsAsciiAlpha(wchar_t c) { return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z'); }
+
+    // Builds the lattice and runs the forward (and backward) Viterbi pass. Returns false when the reading is
+    // empty / too long or the model is not loaded.
+    bool Build(const MappedStatDict& d, std::wstring_view reading, const std::vector<StatExtraWord>& extras) {
+        _d = &d;
+        _reading.assign(reading.data(), reading.size());
+        _nodes.clear();
+        _owned.clear();
+        _best = kInf;
+        _bestLast = -1;
+        const size_t n = _reading.size();
+        if (!d.IsOpen() || n == 0 || n > kMaxReading) return false;
+        _beginAt.assign(n + 1, {});
+        _endAt.assign(n + 1, {});
+
+        for (size_t i = 0; i < n; ++i) {
+            const wchar_t c0 = _reading[i];
+            bool haveLen1 = false;
+
+            // 1. Model words: common-prefix search.
+            MappedStatDict::Cursor cur = d.Root();
+            for (size_t len = 1; i + len <= n && len <= kMaxWordLen; ++len) {
+                wchar_t ch = _reading[i + len - 1];
+                if (ch == L'！') ch = L'!'; else if (ch == L'？') ch = L'?';
+                if (!d.Advance(cur, ch)) break;
+                uint32_t cnt = 0;
+                const AddyStatToken* toks = d.Exact(cur, cnt);
+                std::pair<const AddyPrior::Entry*, const AddyPrior::Entry*> pri{ nullptr, nullptr };
+                if (priorScale && cnt && len >= 2 &&
+                    (!priorStartOnly || i == 0 || std::wstring_view(L"のはがをにでともへや、。！？").find(_reading[i - 1]) != std::wstring_view::npos))
+                    pri = AddyPrior::Find(std::wstring_view(_reading).substr(i, len));
+                for (uint32_t k = 0; k < cnt; ++k) {
+                    std::wstring_view sv = d.Surface(toks[k]);
+                    if (sv.empty()) continue;
+                    if (len == 1 && (c0 == L'！' || c0 == L'？')) {
+                        AddOwned(i, 1, std::wstring(1, c0), toks[k].lid, toks[k].rid, toks[k].cost, SRC_DICT);
+                    } else {
+                        bool twin = false; // the same spelling is also a common word here (森, 月末, 花屋)
+                        if (properTwin && toks[k].lid >= 1920 && toks[k].lid <= 1929)
+                            for (uint32_t j = 0; j < cnt && !twin; ++j)
+                                twin = (toks[j].lid < 1920 || toks[j].lid > 1929) && d.Surface(toks[j]) == sv;
+                        int prior = WordPrior(i, len, toks[k].lid, toks[k].cost, sv, twin);
+                        for (const AddyPrior::Entry* pe = pri.first; pe != pri.second; ++pe)
+                            if (pe->surface == sv) { prior += pe->delta * priorScale / 100; break; }
+                        Add(i, len, sv.data(), (uint32_t)sv.size(), toks[k].lid, toks[k].rid, toks[k].cost + prior, SRC_DICT);
+                    }
+                    if (len == 1) haveLen1 = true;
+                }
+            }
+
+            // 2. Runs the model has no reading for: Katakana, kanji, digits, Latin letters typed as-is.
+            if (!IsHiragana(c0)) {
+                size_t j = i + 1;
+                uint16_t id = MappedStatDict::kIdNoun;
+                int cost = 5200;
+                if (IsDigit(c0)) {
+                    while (j < n && (IsDigit(_reading[j]) || ((_reading[j] == L'.' || _reading[j] == L',') && j + 1 < n && IsDigit(_reading[j + 1])))) ++j;
+                    id = MappedStatDict::kIdNumber; cost = 2200;
+                } else if (IsAsciiAlpha(c0)) {
+                    while (j < n && (IsAsciiAlpha(_reading[j]) || IsDigit(_reading[j]) || _reading[j] == L'.' || _reading[j] == L'_' || _reading[j] == L'-')) ++j;
+                    cost = 4200;
+                } else if (IsKatakana(c0)) {
+                    while (j < n && IsKatakana(_reading[j])) ++j;
+                    cost = 4800;
+                } else if (IsKanji(c0)) {
+                    while (j < n && IsKanji(_reading[j])) ++j;
+                    cost = 4800;
+                } else {
+                    id = MappedStatDict::kIdSymbol; cost = 2500; // a single typed symbol
+                }
+                // One node for the whole run (added at its first character only).
+                bool startOfRun = (i == 0) || !SameRunClass(_reading[i - 1], c0);
+                if (startOfRun) {
+                    AddOwned(i, j - i, _reading.substr(i, j - i), id, id, cost, SRC_RUN);
+                    if (j == i + 1) haveLen1 = true;
+                }
+            }
+
+            // 3. Connectivity fallback: an unknown single character.
+            if (!haveLen1) {
+                AddOwned(i, 1, _reading.substr(i, 1), MappedStatDict::kIdNoun, MappedStatDict::kIdNoun, 14000, SRC_UNKNOWN);
+            }
+        }
+
+        // 4. Words from outside the model (user dictionary, learning, curated new words).
+        //    A user / learned word must also beat every model homophone of the same span (きょう: 今日 costs 121).
+        for (const auto& e : extras) {
+            if (e.len == 0 || e.start + e.len > n || e.surface.empty()) continue;
+            int cost = e.cost;
+            if (e.source == SRC_USER || e.source == SRC_LEARN) {
+                int minModel = kInf;
+                for (int k : _beginAt[e.start]) {
+                    const Node& nd = _nodes[(size_t)k];
+                    if (nd.end == e.start + e.len && nd.source == SRC_DICT && nd.wcost < minModel) minModel = nd.wcost;
+                }
+                if (minModel < kInf) cost = std::min(cost, minModel - (e.source == SRC_USER ? 1500 : 600));
+            }
+            if (e.source == SRC_VOCAB) {
+                cost = VocabCost(e);
+                if (cost >= kInf) continue;
+            }
+            AddOwned(e.start, e.len, e.surface, e.lid, e.rid, cost, e.source);
+        }
+
+        // 5. Sentence-edge penalties, as Mozc's ApplyPrefixSuffixPenalty: an input does not start with a particle
+        //    or a dependent verb, and does not end in an incomplete conjugation (やすかった -> 安かった, not やすかっ{非自立}).
+        if (edgePenalties && d.HasEdgePenalties()) {
+            for (int k : _beginAt[0]) { Node& nd = _nodes[(size_t)k]; nd.wcost += d.PrefixPenalty(nd.lid); }
+            for (int k : _endAt[n]) { Node& nd = _nodes[(size_t)k]; nd.wcost += d.SuffixPenalty(nd.rid); }
+        }
+
+        // 6. v1.2.8 (seg128): where a particle can be read (see absorbPen).
+        _absorbAt.clear();
+        if (absorbPen && absorbMask) {
+            _absorbAt.assign(n + 1, 0);
+            for (size_t pos = 1; pos + 1 < n; ++pos) {
+                for (size_t k = 0; k < sizeof(kAbsorbParticles) / sizeof(kAbsorbParticles[0]); ++k) {
+                    if (!((absorbMask >> k) & 1)) continue;
+                    const std::wstring_view p = kAbsorbParticles[k];
+                    if (pos + p.size() >= n || _reading.compare(pos, p.size(), p.data(), p.size()) != 0) continue;
+                    bool word = false;
+                    for (int m : _beginAt[pos + p.size()]) {
+                        const Node& nd = _nodes[(size_t)m];
+                        if ((nd.source != SRC_DICT && nd.source != SRC_VOCAB) || nd.end - nd.start < (uint32_t)absorbMinLen) continue;
+                        const uint8_t g = d.GroupOf(nd.lid);
+                        if (g == MappedStatDict::G_NOUN || g == MappedStatDict::G_SAHEN || g == MappedStatDict::G_VERB ||
+                            g == MappedStatDict::G_ADJ || g == MappedStatDict::G_NA_ADJ || g == MappedStatDict::G_PRONOUN ||
+                            g == MappedStatDict::G_ADV_NOUN || g == MappedStatDict::G_ADVERB || g == MappedStatDict::G_PROPER) {
+                            word = true; break;
+                        }
+                    }
+                    if (word) { _absorbAt[pos] = 1; break; }
+                }
+            }
+        }
+
+        // 7. v1.2.9 (numPrefixPen): positions where a numeral can start (a number word, or a word spelt with a numeral
+        //    Kanji / 半 / 数 / 何 / 両 first: 約|半日, 約|数分, 第|一). A numeral prefix before any other position costs more.
+        _numStart.clear();
+        if (numPrefixPen) {
+            _numStart.assign(n + 1, 0);
+            for (size_t pos = 0; pos < n; ++pos) {
+                if (IsDigit(_reading[pos])) { _numStart[pos] = 1; continue; }
+                for (int m : _beginAt[pos]) {
+                    const Node& nd = _nodes[(size_t)m];
+                    if (d.GroupOf(nd.lid) == MappedStatDict::G_NUMBER ||
+                        (nd.surfLen && std::wstring_view(L"〇一二三四五六七八九十百千万億半数何両幾").find(nd.surf[0]) != std::wstring_view::npos)) {
+                        _numStart[pos] = 1; break;
+                    }
+                }
+            }
+        }
+
+        Forward();
+        Backward();
+        return _best < kInf;
+    }
+
+    int BestCost() const { return _best; }
+    size_t NodeCount() const { return _nodes.size(); }
+
+    // The minimum-cost path, grouped into clauses.
+    bool Best(StatResult& out) const {
+        out = StatResult();
+        if (_best >= kInf || _bestLast < 0) return false;
+        std::vector<int> path;
+        for (int k = _bestLast; k >= 0; k = _nodes[(size_t)k].prev) path.push_back(k);
+        std::reverse(path.begin(), path.end());
+        FillResult(path, out);
+        out.cost = _best;
+        return true;
+    }
+
+    // Minimum cost of a complete path that has word boundaries at `start` and `end` and whose words inside
+    // [start, end) spell exactly `surface`. kInf when the lattice cannot produce that surface.
+    // (ConstrainedCost(...) - BestCost() = how much worse the model thinks that rendering is.)
+    int ConstrainedCost(size_t start, size_t end, std::wstring_view surface, StatResult* outPath = nullptr) const {
+        const size_t n = _reading.size();
+        if (_best >= kInf || start >= end || end > n || surface.empty()) return kInf;
+        struct St { uint16_t rid; int32_t cost; int32_t node; int32_t from; }; // from = index into `pool`
+        // states keyed by (reading pos - start, surface pos)
+        const size_t W = end - start + 1, S = surface.size() + 1;
+        if (W * S > 40000) return kInf;
+        std::vector<std::vector<int>> cell(W * S);
+        std::vector<St> pool;
+        pool.reserve(256);
+        // seed: every distinct rid ending at `start` (BOS for start == 0)
+        if (start == 0) {
+            pool.push_back({ 0, 0, -1, -1 });
+            cell[0].push_back(0);
+        } else {
+            for (int k : _endAt[start]) {
+                const Node& nd = _nodes[(size_t)k];
+                if (nd.fwd >= kInf) continue;
+                bool merged = false;
+                for (int si : cell[0]) {
+                    if (pool[(size_t)si].rid == nd.rid) {
+                        if (nd.fwd < pool[(size_t)si].cost) { pool[(size_t)si].cost = nd.fwd; pool[(size_t)si].node = k; }
+                        merged = true; break;
+                    }
+                }
+                if (!merged) { cell[0].push_back((int)pool.size()); pool.push_back({ nd.rid, nd.fwd, k, -1 }); }
+            }
+        }
+        for (size_t p = start; p < end; ++p) {
+            for (size_t sp = 0; sp < S; ++sp) {
+                const std::vector<int>& here = cell[(p - start) * S + sp];
+                if (here.empty()) continue;
+                for (int k : _beginAt[p]) {
+                    const Node& nd = _nodes[(size_t)k];
+                    if (nd.end > end || sp + nd.surfLen > surface.size()) continue;
+                    if (std::wmemcmp(nd.surf, surface.data() + sp, nd.surfLen) != 0) continue;
+                    int bestC = kInf, bestFrom = -1;
+                    for (int si : here) {
+                        const St& st = pool[(size_t)si];
+                        int c = st.cost + ConnAt(st.rid, nd.lid, p, nd.end - nd.start < 2);
+                        if (c < bestC) { bestC = c; bestFrom = si; }
+                    }
+                    if (bestFrom < 0) continue;
+                    bestC += nd.wcost;
+                    std::vector<int>& dst = cell[(nd.end - start) * S + sp + nd.surfLen];
+                    bool merged = false;
+                    for (int si : dst) {
+                        if (pool[(size_t)si].rid == nd.rid) {
+                            if (bestC < pool[(size_t)si].cost) { pool[(size_t)si].cost = bestC; pool[(size_t)si].node = k; pool[(size_t)si].from = bestFrom; }
+                            merged = true; break;
+                        }
+                    }
+                    if (!merged) { dst.push_back((int)pool.size()); pool.push_back({ nd.rid, bestC, k, bestFrom }); }
+                }
+            }
+        }
+        const std::vector<int>& fin = cell[(end - start) * S + surface.size()];
+        int best = kInf, bestState = -1, bestNext = -1;
+        for (int si : fin) {
+            const St& st = pool[(size_t)si];
+            if (end == n) {
+                int c = st.cost + _d->Conn(st.rid, 0);
+                if (c < best) { best = c; bestState = si; bestNext = -1; }
+            } else {
+                for (int k : _beginAt[end]) {
+                    const Node& nd = _nodes[(size_t)k];
+                    if (nd.bwd >= kInf) continue;
+                    int c = st.cost + ConnAt(st.rid, nd.lid, end, nd.end - nd.start < 2) + nd.wcost + nd.bwd;
+                    if (c < best) { best = c; bestState = si; bestNext = k; }
+                }
+            }
+        }
+        if (best >= kInf) return kInf;
+        if (outPath) {
+            std::vector<int> mid;
+            int headNode = -1;
+            for (int si = bestState; si >= 0; si = pool[(size_t)si].from) {
+                if (pool[(size_t)si].from < 0) { headNode = pool[(size_t)si].node; break; }
+                mid.push_back(pool[(size_t)si].node);
+            }
+            std::vector<int> path;
+            for (int k = headNode; k >= 0; k = _nodes[(size_t)k].prev) path.push_back(k);
+            std::reverse(path.begin(), path.end());
+            for (auto it = mid.rbegin(); it != mid.rend(); ++it) path.push_back(*it);
+            for (int k = bestNext; k >= 0; k = NextOnBackward(k)) path.push_back(k);
+            FillResult(path, *outPath);
+            outPath->cost = best;
+        }
+        return best;
+    }
+
+    // v1.2.7: the connection cost the lattice actually uses (with omitPen / counterVerb), for tests.
+    int ConnCost(uint16_t rid, uint16_t lid, size_t pos, bool shortWord) const { return ConnAt(rid, lid, pos, shortWord); }
+
+private:
+    // Connection cost from a word ending in `rid` to a word starting with `lid` at reading position `pos`.
+    int ConnAt(uint16_t rid, uint16_t lid, size_t pos, bool shortWord = false) const {
+        int c = _d->Conn(rid, lid);
+        if (pos < _absorbAt.size() && _absorbAt[pos] && ((absorbPrev >> _d->GroupOf(rid)) & 1) &&
+            ((absorbNext >> _d->GroupOf(lid)) & 1) && !(rid >= 2011 && rid <= 2018))
+            c += absorbPen;
+        if (numPrefixPen && rid == 2639 && pos < _numStart.size() && !_numStart[pos])
+            c += numPrefixPen;
+        if ((omitPen | counterVerb | omitNN) == 0 || pos >= _reading.size()) return c;
+        const bool verb = lid >= 577 && lid <= 856;
+        const bool adj = lid >= 2391 && lid <= 2472;
+        if (!verb && !adj) {
+            if (omitNN && _reading[pos] == L'は') {
+                const uint8_t g = _d->GroupOf(rid), h = _d->GroupOf(lid);
+                const bool noun = g == MappedStatDict::G_NOUN || g == MappedStatDict::G_SAHEN || g == MappedStatDict::G_PROPER ||
+                                  g == MappedStatDict::G_PRONOUN || g == MappedStatDict::G_ADV_NOUN;
+                const bool next = h == MappedStatDict::G_NOUN || h == MappedStatDict::G_SAHEN || h == MappedStatDict::G_PREFIX ||
+                                  h == MappedStatDict::G_NA_ADJ;
+                if (noun && next) c += omitNN;
+            }
+            return c;
+        }
+        static constexpr std::wstring_view kParticleKana = L"はがにでとも";
+        const size_t pk = kParticleKana.find(_reading[pos]);
+        // (not する / 来る: 一任|して -> 一人|して; not a one-kana verb: 週二回|着て; not つ, which follows に read as 二:
+        //  ひさしぶりに|つ|間に合わ; not a verb starting with a particle kana: 六時間|はねない)
+        if (counterVerb && verb && !shortWord && pos < numEnd.size() && numEnd[pos] &&
+            rid >= 2011 && rid <= 2018 && rid != 2012 && !(lid >= 579 && lid <= 638) && pk == std::wstring_view::npos)
+            c -= counterVerb;
+        if (omitPen && pk != std::wstring_view::npos && ((omitMask >> pk) & 1)) {
+            const uint8_t g = _d->GroupOf(rid);
+            const bool noun = g == MappedStatDict::G_NOUN || g == MappedStatDict::G_SAHEN || g == MappedStatDict::G_PROPER ||
+                              g == MappedStatDict::G_PRONOUN || g == MappedStatDict::G_NOUN_SUFFIX;
+            if (noun && !(rid >= 2011 && rid <= 2018)) c += omitPen;
+        }
+        return c;
+    }
+
+    // v1.2.8 (pref128): the cost added to the model token `sv` (lid, cost) at reading [i, i + len); see properPen ...
+    // honorKanaPen above. `twin` = the same spelling is also a common word at this reading (for properTwin).
+    int WordPrior(size_t i, size_t len, uint16_t lid, int cost, std::wstring_view sv, bool twin) const {
+        int d = 0;
+        if (lid >= 1920 && lid <= 1929 && sv.size() >= properMinLen) {
+            const int c = lid == 1920 ? 0 : (lid <= 1923 ? 1 : (lid <= 1928 ? 2 : 3));
+            bool keep = (properTwin >> c & 1) && !twin;
+            if (c == 1 && properRelief) {
+                static constexpr std::wstring_view kSuffix[] = {L"さん", L"さま", L"くん", L"ちゃん", L"せんせい", L"どの"};
+                const std::wstring_view rest = std::wstring_view(_reading).substr(i + len);
+                for (auto s : kSuffix) if (rest.size() >= s.size() && rest.compare(0, s.size(), s) == 0) { keep = true; break; }
+            }
+            if (!keep && cost >= properMinCost) d += properPen[c];
+            if (properFamous && lid == 1923 && cost < properFamousMax) {
+                bool kanji = true;
+                for (wchar_t ch : sv) kanji = kanji && IsKanji(ch);
+                if (kanji) d -= properFamous;
+            }
+        }
+        if (len >= 2 && (_reading[i] == L'お' || _reading[i] == L'ご')) {
+            if (honorVerbPen && _reading[i] == L'お' &&
+                (IsRenyouVerb(lid) || _d->GroupOf(lid) == MappedStatDict::G_CONJ || _d->GroupOf(lid) == MappedStatDict::G_PARTICLE)) {
+                static constexpr std::wstring_view kNext[] = {L"です", L"でし", L"くださ", L"になり", L"になる", L"になっ", L"になれ"};
+                const std::wstring_view rest = std::wstring_view(_reading).substr(i + len);
+                for (auto s : kNext) if (rest.size() >= s.size() && rest.compare(0, s.size(), s) == 0) { d += honorVerbPen; break; }
+            }
+            // (接頭詞 御 = lid 2599 / 2620; lexicalised 御殿, 御所, 御朱印 are nouns and keep their spelling)
+            if (honorKanjiPen && _reading[i] == L'ご' && (lid == 2599 || lid == 2620) && sv.size() >= 2 && sv[0] == L'御')
+                d += honorKanjiPen;
+            if (honorKanaPen && (lid == 2597 || lid == 2601 || lid == 2602) && sv.size() >= 2 &&
+                (sv[0] == L'お' || sv[0] == L'ご') && IsKatakana(sv[1]) && sv[1] != 0x30FC)
+                d += honorKanaPen;
+        }
+        return d;
+    }
+
+    // v1.2.8 (vocab128): the cost of the curated word `e` (see vocabMargin), kInf = not needed (the model has the
+    // same word with the same part of speech at least as cheap).
+    int VocabCost(const StatExtraWord& e) const {
+        const size_t s = e.start, t = e.start + e.len;
+        int same = kInf, sameWord = kInf;
+        for (int k : _beginAt[s]) {
+            const Node& nd = _nodes[(size_t)k];
+            if (nd.end != t || nd.source != SRC_DICT) continue;
+            if (nd.surfLen == e.surface.size() && std::wmemcmp(nd.surf, e.surface.data(), nd.surfLen) == 0) {
+                if (nd.lid == e.lid && nd.wcost < sameWord) sameWord = nd.wcost;
+                continue;
+            }
+            if (nd.lid >= 1920 && nd.lid <= 1929) continue; // a proper noun is no common word of this reading
+            if (nd.wcost < vocabOrd && nd.wcost < same) same = nd.wcost;
+        }
+        int c = vocabMax;
+        int pred = kInf;
+        const int split = SpanSplitCost(s, t, &pred);
+        if (split < kInf) c = std::min(c, split - vocabMargin);
+        c = std::max(c, vocabMin);
+        if (same < kInf) c = std::max(c, same + vocabKeep);
+        if (pred < kInf && pred <= split + vocabPredSlack) c = std::max(c, pred + vocabPredKeep);
+        return sameWord <= c ? kInf : c;
+    }
+
+    // The cheapest path of two or more model words over exactly reading [s, t) (word costs + the connections between
+    // them), kInf when there is none. *pred: the same for the paths that cross a word boundary of an ordinary
+    // phrase: the first word is a particle / auxiliary (赤|や黄色 for 焼き色), or the last word is a predicate or a
+    // function word (verb other than a 連用形 - but the する of 放送|し is one -, adjective, auxiliary, particle,
+    // conjunction: 合わせ|ず for 合わせ酢).
+    int SpanSplitCost(size_t s, size_t t, int* pred = nullptr) const {
+        if (pred) *pred = kInf;
+        if (t <= s + 1) return kInf;
+        struct End { uint16_t rid; bool fn; int32_t cost; };
+        std::vector<std::vector<End>> ends(t - s + 1); // ends[p - s]: model paths from s that end at p, per rid / fn
+        int result = kInf;
+        auto func = [&](uint16_t lid) {
+            const uint8_t g = _d->GroupOf(lid);
+            return g == MappedStatDict::G_PARTICLE || g == MappedStatDict::G_AUX;
+        };
+        auto predicate = [&](uint16_t lid) {
+            const uint8_t g = _d->GroupOf(lid);
+            return (g == MappedStatDict::G_VERB && (!IsRenyouVerb(lid) || lid == 638)) || g == MappedStatDict::G_VERB_DEP ||
+                   g == MappedStatDict::G_VERB_SUFFIX || g == MappedStatDict::G_AUX || g == MappedStatDict::G_PARTICLE ||
+                   g == MappedStatDict::G_ADJ || g == MappedStatDict::G_ADJ_DEP || g == MappedStatDict::G_ADJ_SUFFIX ||
+                   g == MappedStatDict::G_CONJ;
+        };
+        for (size_t p = s; p < t; ++p) {
+            if (p > s && ends[p - s].empty()) continue;
+            for (int k : _beginAt[p]) {
+                const Node& nd = _nodes[(size_t)k];
+                if (nd.end > t || nd.source != SRC_DICT || (p == s && nd.end == t)) continue;
+                int c[2] = { kInf, kInf }; // by fn
+                if (p == s) c[func(nd.lid) ? 1 : 0] = nd.wcost;
+                else for (const End& x : ends[p - s]) c[x.fn] = std::min(c[x.fn], x.cost + _d->Conn(x.rid, nd.lid) + nd.wcost);
+                for (int f = 0; f < 2; ++f) {
+                    if (c[f] >= kInf) continue;
+                    if (nd.end == t) {
+                        result = std::min(result, c[f]);
+                        if (pred && (f || predicate(nd.lid))) *pred = std::min(*pred, c[f]);
+                        continue;
+                    }
+                    auto& v = ends[nd.end - s];
+                    bool merged = false;
+                    for (auto& x : v) if (x.rid == nd.rid && x.fn == (f != 0)) { x.cost = std::min(x.cost, c[f]); merged = true; break; }
+                    if (!merged) v.push_back({ nd.rid, f != 0, c[f] });
+                }
+            }
+        }
+        return result;
+    }
+
+    // 動詞,自立 ... 連用形 (id.def)
+    static bool IsRenyouVerb(uint16_t lid) {
+        static constexpr uint16_t kIds[] = {596, 597, 615, 616, 626, 638, 644, 701, 702, 703, 704, 705, 706, 707, 717, 727,
+                                            735, 742, 783, 784, 785, 786, 796, 803, 829, 830, 831, 832, 842, 847, 856};
+        for (uint16_t x : kIds) if (x == lid) return true;
+        return false;
+    }
+
+    static bool SameRunClass(wchar_t a, wchar_t b) {
+        if (IsDigit(a) && IsDigit(b)) return true;
+        if ((IsAsciiAlpha(a) || IsDigit(a)) && IsAsciiAlpha(b)) return true;
+        if (IsKatakana(a) && a != 0x30FC && IsKatakana(b)) return true;
+        if (IsKanji(a) && IsKanji(b)) return true;
+        return false;
+    }
+
+    void Add(size_t start, size_t len, const wchar_t* surf, uint32_t surfLen, uint16_t lid, uint16_t rid, int cost, uint8_t src) {
+        Node nd;
+        nd.start = (uint32_t)start; nd.end = (uint32_t)(start + len);
+        nd.lid = lid; nd.rid = rid; nd.wcost = cost; nd.surf = surf; nd.surfLen = surfLen; nd.source = src;
+        int idx = (int)_nodes.size();
+        _nodes.push_back(nd);
+        _beginAt[start].push_back(idx);
+        _endAt[start + len].push_back(idx);
+    }
+    void AddOwned(size_t start, size_t len, std::wstring surface, uint16_t lid, uint16_t rid, int cost, uint8_t src) {
+        _owned.push_back(std::move(surface));
+        const std::wstring& s = _owned.back();
+        Add(start, len, s.data(), (uint32_t)s.size(), lid, rid, cost, src);
+    }
+
+    void Forward() {
+        const size_t n = _reading.size();
+        struct End { uint16_t rid; int32_t cost; int32_t node; };
+        struct LidBest { uint16_t lid; bool sh; int32_t cost; int32_t node; };
+        std::vector<End> ends;
+        std::vector<LidBest> lidCache;
+        auto collectEnds = [&](size_t pos) {
+            ends.clear();
+            if (pos == 0) { ends.push_back({ 0, 0, -1 }); return; }
+            for (int k : _endAt[pos]) {
+                const Node& nd = _nodes[(size_t)k];
+                if (nd.fwd >= kInf) continue;
+                bool merged = false;
+                for (auto& e : ends) {
+                    if (e.rid == nd.rid) { if (nd.fwd < e.cost) { e.cost = nd.fwd; e.node = k; } merged = true; break; }
+                }
+                if (!merged) ends.push_back({ nd.rid, nd.fwd, k });
+            }
+        };
+        for (size_t pos = 0; pos < n; ++pos) {
+            if (_beginAt[pos].empty()) continue;
+            collectEnds(pos);
+            if (ends.empty()) continue;
+            lidCache.clear();
+            for (int k : _beginAt[pos]) {
+                Node& nd = _nodes[(size_t)k];
+                const LidBest* hit = nullptr;
+                const bool sh = nd.end - nd.start < 2;
+                for (const auto& lc : lidCache) if (lc.lid == nd.lid && lc.sh == sh) { hit = &lc; break; }
+                if (!hit) {
+                    int bc = kInf, bn = -1;
+                    for (const auto& e : ends) {
+                        int c = e.cost + ConnAt(e.rid, nd.lid, pos, sh);
+                        if (c < bc) { bc = c; bn = e.node; }
+                    }
+                    lidCache.push_back({ nd.lid, sh, bc, bn });
+                    hit = &lidCache.back();
+                }
+                if (hit->cost >= kInf) continue;
+                nd.fwd = hit->cost + nd.wcost;
+                nd.prev = hit->node;
+            }
+        }
+        collectEnds(n);
+        _best = kInf; _bestLast = -1;
+        for (const auto& e : ends) {
+            int c = e.cost + _d->Conn(e.rid, 0);
+            if (c < _best) { _best = c; _bestLast = e.node; }
+        }
+    }
+
+    void Backward() {
+        const size_t n = _reading.size();
+        struct Beg { uint16_t lid; bool sh; int32_t cost; }; // cost = wcost + bwd of the cheapest node with this lid
+        struct RidBest { uint16_t rid; int32_t cost; };
+        std::vector<Beg> begs;
+        std::vector<RidBest> ridCache;
+        for (size_t pos = n; pos > 0; --pos) {
+            // nodes ending at pos
+            if (_endAt[pos].empty()) continue;
+            begs.clear();
+            if (pos < n) {
+                for (int k : _beginAt[pos]) {
+                    const Node& nd = _nodes[(size_t)k];
+                    if (nd.bwd >= kInf) continue;
+                    int c = nd.wcost + nd.bwd;
+                    bool merged = false;
+                    const bool sh = nd.end - nd.start < 2;
+                    for (auto& b : begs) if (b.lid == nd.lid && b.sh == sh) { if (c < b.cost) b.cost = c; merged = true; break; }
+                    if (!merged) begs.push_back({ nd.lid, sh, c });
+                }
+            }
+            ridCache.clear();
+            for (int k : _endAt[pos]) {
+                Node& nd = _nodes[(size_t)k];
+                const RidBest* hit = nullptr;
+                for (const auto& rc : ridCache) if (rc.rid == nd.rid) { hit = &rc; break; }
+                if (!hit) {
+                    int bc = kInf;
+                    if (pos == n) bc = _d->Conn(nd.rid, 0);
+                    else for (const auto& b : begs) { int c = ConnAt(nd.rid, b.lid, pos, b.sh) + b.cost; if (c < bc) bc = c; }
+                    ridCache.push_back({ nd.rid, bc });
+                    hit = &ridCache.back();
+                }
+                nd.bwd = hit->cost;
+            }
+        }
+    }
+
+    // The node that follows `k` on k's cheapest continuation to EOS (-1 at the end).
+    int NextOnBackward(int k) const {
+        const Node& nd = _nodes[(size_t)k];
+        if (nd.end >= _reading.size()) return -1;
+        int best = kInf, bestK = -1;
+        for (int m : _beginAt[nd.end]) {
+            const Node& x = _nodes[(size_t)m];
+            if (x.bwd >= kInf) continue;
+            int c = ConnAt(nd.rid, x.lid, nd.end, x.end - x.start < 2) + x.wcost + x.bwd;
+            if (c < best) { best = c; bestK = m; }
+        }
+        return bestK;
+    }
+
+    void FillResult(const std::vector<int>& path, StatResult& out) const {
+        out.words.clear();
+        out.segments.clear();
+        for (size_t pi = 0; pi < path.size(); ++pi) {
+            const Node& nd = _nodes[(size_t)path[pi]];
+            StatWord w;
+            w.start = nd.start; w.end = nd.end;
+            w.surface.assign(nd.surf, nd.surfLen);
+            w.lid = nd.lid; w.rid = nd.rid; w.wcost = nd.wcost; w.source = nd.source;
+            bool boundary = pi == 0 || _d->IsBoundary(_nodes[(size_t)path[pi - 1]].rid, nd.lid);
+            if (boundary) {
+                StatSegment s;
+                s.start = nd.start; s.end = nd.end; s.firstWord = out.words.size(); s.wordCount = 0;
+                out.segments.push_back(std::move(s));
+            }
+            StatSegment& seg = out.segments.back();
+            seg.end = nd.end;
+            seg.surface += w.surface;
+            ++seg.wordCount;
+            if (nd.source == SRC_USER || nd.source == SRC_LEARN) seg.hasUserWord = true;
+            out.words.push_back(std::move(w));
+        }
+        for (auto& s : out.segments) s.reading = _reading.substr(s.start, s.end - s.start);
+    }
+
+    const MappedStatDict* _d = nullptr;
+    std::wstring _reading;
+    std::vector<Node> _nodes;
+    std::vector<std::vector<int>> _beginAt, _endAt;
+    std::deque<std::wstring> _owned; // surfaces of nodes that do not point into the mapped model
+    std::vector<char> _absorbAt;     // v1.2.8: a particle can be read at this position (absorbPen)
+    std::vector<char> _numStart;     // v1.2.9: a numeral can start at this position (numPrefixPen)
+    int _best = kInf;
+    int _bestLast = -1;
+};

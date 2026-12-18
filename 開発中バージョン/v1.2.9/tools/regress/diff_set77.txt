@@ -1,0 +1,17 @@
+set=set77 stat=1 : 5 of 77 lines differ from baseline_set77.tsv (space 5, top3 2, span 0; Space-key result fixed 5, broken 0)
+before (v1.2.0)  ->  after (v1.2.1)
+
+#38  ひさしぶりにあった    (expected: 久しぶりに会った)
+    space  : 久しぶりにあった  ->  久しぶりに会った  [FIXED]
+#53  かぜがつよい    (expected: 風が強い)
+    space  : 風邪が強い  ->  風が強い  [FIXED]
+    top3   : 風邪が強い / カゼガツヨイ / かぜがつよい  ->  風が強い / 風邪が強い / カゼガツヨイ  [FIXED]
+#59  くらいへや    (expected: 暗い部屋)
+    space  : くらい部屋  ->  暗い部屋  [FIXED]
+    clauses: [clauses] くらい|へや  ->  [clauses] くらいへや
+#61  あついおちゃ    (expected: 熱いお茶)
+    space  : 暑いお茶  ->  熱いお茶  [FIXED]
+    clauses: [clauses] あつい|おちゃ  ->  [clauses] あついおちゃ
+#64  せんせいになれる    (expected: 先生になれる)
+    space  : 先生に慣れる  ->  先生になれる  [FIXED]
+    top3   : 先生に慣れる / センセイニナレル / せんせいになれる  ->  先生になれる / 先生に慣れる / センセイニナレル  [FIXED]
