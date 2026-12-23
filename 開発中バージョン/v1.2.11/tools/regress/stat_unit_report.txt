@@ -1,0 +1,322 @@
+== 1. model ==
+PASS  model loads (HasStatModel)
+PASS  token count > 1,000,000   -> tokens=1219856 keys=746694 pos=2672
+PASS  POS / key counts are plausible
+PASS  Lookup(きょう) contains 今日   -> tokens=46
+PASS  Lookup of an empty key returns nothing
+PASS  Lookup of an unknown key returns nothing
+PASS  Conn() guards out-of-range POS ids
+PASS  IsBoundary() guards out-of-range POS ids
+PASS  without the 6th argument no model is loaded
+PASS  StatDecode returns false without a model
+PASS  StatLattice::Build returns false on a closed model
+== 2. rejected input ==
+PASS  empty reading returns false
+PASS  StatLattice::Build(empty) returns false
+PASS  reading of kMaxReading + 1 characters returns false
+PASS  StatLattice::Build(kMaxReading + 1) returns false
+PASS  a failed Build leaves BestCost = kInf, Best() = false, ConstrainedCost = kInf
+PASS  reading of 5,000 characters returns false
+PASS  reading of exactly kMaxReading characters is decoded
+== 3. unambiguous everyday sentences ==
+PASS  decode きょうはいいてんきです = 今日はいい天気です
+PASS    structure of きょうはいいてんきです (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for きょうはいいてんきです
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: きょうはいいてんきです
+PASS    v1.2.10: ... and the same text: 今日はいい天気です   -> 今日はいい天気です
+PASS  decode わたしはがくせいです = 私は学生です
+PASS    structure of わたしはがくせいです (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for わたしはがくせいです
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: わたしはがくせいです
+PASS    v1.2.10: ... and the same text: 私は学生です   -> 私は学生です
+PASS  decode らいげつおおさかにいきます = 来月大阪に行きます
+PASS    structure of らいげつおおさかにいきます (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for らいげつおおさかにいきます
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: らいげつおおさかにいきます
+PASS    v1.2.10: ... and the same text: 来月大阪に行きます   -> 来月大阪に行きます
+PASS  decode にほんごをべんきょうしています = 日本語を勉強しています
+PASS    structure of にほんごをべんきょうしています (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for にほんごをべんきょうしています
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: にほんごをべんきょうしています
+PASS    v1.2.10: ... and the same text: 日本語を勉強しています   -> 日本語を勉強しています
+PASS  decode でんしゃでがっこうにいきます = 電車で学校に行きます
+PASS    structure of でんしゃでがっこうにいきます (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for でんしゃでがっこうにいきます
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: でんしゃでがっこうにいきます
+PASS    v1.2.10: ... and the same text: 電車で学校に行きます   -> 電車で学校に行きます
+PASS  decode あたらしいくるまをかいました = 新しい車を買いました
+PASS    structure of あたらしいくるまをかいました (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for あたらしいくるまをかいました
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: あたらしいくるまをかいました
+PASS    v1.2.10: ... and the same text: 新しい車を買いました   -> 新しい車を買いました
+PASS  decode ともだちとえいがをみました = 友達と映画を見ました
+PASS    structure of ともだちとえいがをみました (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for ともだちとえいがをみました
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: ともだちとえいがをみました
+PASS    v1.2.10: ... and the same text: 友達と映画を見ました   -> 友達と映画を見ました
+PASS  decode このほんはとてもおもしろいです = この本はとても面白いです
+PASS    structure of このほんはとてもおもしろいです (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for このほんはとてもおもしろいです
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: このほんはとてもおもしろいです
+PASS    v1.2.10: ... and the same text: この本はとても面白いです   -> この本はとても面白いです
+PASS  decode しゅくだいをわすれました = 宿題を忘れました
+PASS    structure of しゅくだいをわすれました (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for しゅくだいをわすれました
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: しゅくだいをわすれました
+PASS    v1.2.10: ... and the same text: 宿題を忘れました   -> 宿題を忘れました
+PASS  decode とうきょうにすんでいます = 東京に住んでいます
+PASS    structure of とうきょうにすんでいます (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for とうきょうにすんでいます
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: とうきょうにすんでいます
+PASS    v1.2.10: ... and the same text: 東京に住んでいます   -> 東京に住んでいます
+PASS  decode でんわばんごうをおしえてください = 電話番号を教えてください
+PASS    structure of でんわばんごうをおしえてください (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for でんわばんごうをおしえてください
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: でんわばんごうをおしえてください
+PASS    v1.2.10: ... and the same text: 電話番号を教えてください   -> 電話番号を教えてください
+PASS  decode らいしゅうりょこうにいきます = 来週旅行に行きます
+PASS    structure of らいしゅうりょこうにいきます (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for らいしゅうりょこうにいきます
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: らいしゅうりょこうにいきます
+PASS    v1.2.10: ... and the same text: 来週旅行に行きます   -> 来週旅行に行きます
+PASS  decode かれはいしゃになりました = 彼は医者になりました
+PASS    structure of かれはいしゃになりました (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for かれはいしゃになりました
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: かれはいしゃになりました
+PASS    v1.2.10: ... and the same text: 彼は医者になりました   -> 彼は医者になりました
+PASS  decode まどをあけてください = 窓を開けてください
+PASS    structure of まどをあけてください (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for まどをあけてください
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: まどをあけてください
+PASS    v1.2.10: ... and the same text: 窓を開けてください   -> 窓を開けてください
+PASS  decode にもつをおくりました = 荷物を送りました
+PASS    structure of にもつをおくりました (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for にもつをおくりました
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: にもつをおくりました
+PASS    v1.2.10: ... and the same text: 荷物を送りました   -> 荷物を送りました
+PASS  decode おかねがたりません = お金が足りません
+PASS    structure of おかねがたりません (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for おかねがたりません
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: おかねがたりません
+PASS    v1.2.10: ... and the same text: お金が足りません   -> お金が足りません
+PASS  decode しごとがおわりました = 仕事が終わりました
+PASS    structure of しごとがおわりました (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for しごとがおわりました
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: しごとがおわりました
+PASS    v1.2.10: ... and the same text: 仕事が終わりました   -> 仕事が終わりました
+PASS  decode へやをそうじしました = 部屋を掃除しました
+PASS    structure of へやをそうじしました (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for へやをそうじしました
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: へやをそうじしました
+PASS    v1.2.10: ... and the same text: 部屋を掃除しました   -> 部屋を掃除しました
+PASS  decode えきでともだちをまっています = 駅で友達を待っています
+PASS    structure of えきでともだちをまっています (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for えきでともだちをまっています
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: えきでともだちをまっています
+PASS    v1.2.10: ... and the same text: 駅で友達を待っています   -> 駅で友達を待っています
+PASS  decode まいあさこーひーをのみます = 毎朝コーヒーを飲みます
+PASS    structure of まいあさこーひーをのみます (segment readings concatenate to the input, no empty surface, cost)
+PASS    ConstrainedCost(0, n, bestText) == BestCost for まいあさこーひーをのみます
+PASS    v1.2.10: re-ranked by the example texts, still a consistent path near the best: まいあさこーひーをのみます
+PASS    v1.2.10: ... and the same text: 毎朝コーヒーを飲みます   -> 毎朝コーヒーを飲みます
+PASS  first clause of きょうはいいてんきです = きょうは   -> きょうは|いいてんきです
+PASS  clause split of ともだちとえいがをみました = ともだちと|えいがを|みました   -> ともだちと|えいがを|みました
+PASS  clause split of かれはいしゃになりました = かれは|いしゃに|なりました   -> かれは|いしゃに|なりました
+PASS  clause split of でんしゃでがっこうにいきます = でんしゃで|がっこうに|いきます   -> でんしゃで|がっこうに|いきます
+INFO  collocation case ok   : あしたはあめがふるでしょう = 明日は雨が降るでしょう
+INFO  collocation case ok   : きのうはあめでした = 昨日は雨でした
+INFO  collocation case ok   : はしをわたる = 橋を渡る
+INFO  collocation case ok   : くすりがきいた = 薬が効いた
+INFO  collocation case ok   : かみにかく = 紙に書く
+INFO  collocation case weak : ぴあのをひく -> ピアノを引く   (wanted ピアノを弾く, +2103 cost)
+INFO  collocation case ok   : にもつがおもい = 荷物が重い
+INFO  collocation case ok   : ほてるにとまる = ホテルに泊まる
+INFO  collocation case weak : おなかすいたからなにかたべたい -> お腹空いたからなにか食べたい   (wanted お腹空いたから何か食べたい, +224 cost)
+INFO  collocation case ok   : よろしくおねがいします = よろしくお願いします
+INFO  collocation cases decided correctly by StatDecode alone: 8 of 10
+== 4. ConstrainedCost ==
+PASS  wrong homophone 今日はいい転機です costs strictly more than 今日はいい天気です and is finite   -> best=14186 wrong=17752
+PASS    outPath of 今日はいい転機です spells it and is a consistent path   -> 今日はいい転機です
+PASS  wrong homophone 彼は慰謝になりました costs strictly more than 彼は医者になりました and is finite   -> best=14721 wrong=15993
+PASS    outPath of 彼は慰謝になりました spells it and is a consistent path   -> 彼は慰謝になりました
+PASS  wrong homophone 東京に済んでいます costs strictly more than 東京に住んでいます and is finite   -> best=10319 wrong=13838
+PASS    outPath of 東京に済んでいます spells it and is a consistent path   -> 東京に済んでいます
+PASS  impossible surface (whole reading) = kInf
+PASS  impossible surface (span きょう as 明日) = kInf
+PASS  surface one character too long / too short = kInf
+PASS  invalid spans / empty surface = kInf
+PASS  span きょう forced to 京: finite, more expensive, outPath spells 京 inside the span   -> best=14186 forced=17757 path=京は|いい天気です
+PASS    the forced path is a consistent full path whose cost is the returned cost
+PASS    the forced path starts with 京 and continues to the end of the reading   -> 京はいい天気です
+PASS  span きょう forced to the best path's own 今日 == BestCost and the same text   -> best=14186 forced=14186
+PASS  mid-sentence spans forced to the best path's own words == BestCost, outPath consistent   -> 2 spans, 0 bad 
+PASS  ConstrainedCost is repeatable and does not change BestCost
+PASS  every clause of every best path: ConstrainedCost(clause span, clause surface) == BestCost   -> 50 clauses, 0 bad
+PASS  every homophone of every best-path word: BestCost <= cost < kInf (Viterbi optimality)   -> 1651 homophones, below-best 0, unreachable 0
+PASS  every outPath above is a consistent path that spells the requested surface
+== 5. robustness ==
+PASS  hand-written inputs (digits, Latin, Katakana, kanji, ！？, 、。, ー, 「」・…〜々, emoji, lone surrogates, spaces, controls): decoded, consistent   -> 116 inputs, 0 bad
+PASS  fuzz: random hiragana, length 1..120: never false, consistent, ConstrainedCost(whole) == BestCost   -> 1000 inputs, 0 bad
+PASS  fuzz: everyday word soup, length 1..120: never false, consistent, ConstrainedCost(whole) == BestCost   -> 1000 inputs, 0 bad
+PASS  fuzz: mixed character-class runs, length 1..120: never false, consistent, ConstrainedCost(whole) == BestCost   -> 1000 inputs, 0 bad
+PASS  fuzz: hostile (lone surrogates, controls, NUL, any BMP char), length 1..120: never false, consistent, ConstrainedCost(whole) == BestCost   -> 1000 inputs, 0 bad
+PASS  fuzz: a reused StatLattice gives the same result as a fresh one
+PASS  fuzz: ConstrainedCost(clause span, clause surface) == BestCost for every clause (word soup)   -> 17628 clauses, 0 bad
+INFO  clause boundary inside an emoji surrogate pair: 1002 of 1002 inputs that contain a pair; e.g. 😀  ->  \uD83D|\uDE00
+== 6. user dictionary and learning ==
+PASS  user word with a made-up reading appears, hasUserWord = true: ぐるぽんた   -> グルポン太  
+PASS  user word with a made-up reading appears, hasUserWord = true: きょうはぐるぽんたにあった   -> 今日は|グルポン太に|あった  
+PASS  user word with a made-up reading appears, hasUserWord = true: ぐるぽんたがきた   -> グルポン太が|来た  
+PASS  user word with a made-up reading appears, hasUserWord = true: あしたぐるぽんたとあそぶ   -> 明日|グルポン太と|遊ぶ  
+PASS  user words are still used when enableLearning = false   -> 今日は|グルポン太に|あった
+PASS  ConstrainedCost(0, n, bestText) == BestCost with a user word on the path   -> 9661 vs 9661
+PASS  user word colliding with 今日 wins, hasUserWord = true: きょう   -> 杏羽  
+PASS  user word colliding with 今日 wins, hasUserWord = true: きょうはいいてんきです   -> 杏羽は|いい天気です  
+PASS  user word colliding with 今日 wins, hasUserWord = true: あしたときょうはやすみです   -> 明日と|杏羽は|休みです  
+PASS  user word colliding with 今日 wins, hasUserWord = true: きょうのよていをおしえて   -> 杏羽の|予定を|教えて  
+PASS  hasUserWord is set only on the clause that holds the user word   -> 杏羽は|いい天気です
+PASS  user word with a 20-character reading is used   -> これは|PAPIPUPEPO-20です
+PASS  the most recently registered surface of a reading is used   -> ぐるぽん太（新）が|来た
+PASS  after clearing the user dictionary the model's answer is back   -> 今日はいい天気です
+PASS  a learned text is no word of the lattice (v1.2.10)   -> 今日は|グル|ポンタに|あった
+PASS  ... with learn1210 = 0 it is, when enableLearning = true   -> 今日は|グルポン太に|あった
+PASS  ... and ignored when enableLearning = false   -> 今日は|グル|ポンタに|あった
+PASS  ... and wins against 今日 (learn1210 = 0)   -> 杏羽は|いい天気です
+PASS  a learned text does not push 今日 aside (v1.2.10)   -> 今日は|いい天気です
+PASS  user dictionary beats a learned word of the same reading   -> 協（ユーザー）は|いい天気です
+== 7. model file validation ==
+PASS  Open() of a missing file returns false
+PASS  Open() of another dictionary format (addy_dict.bin) returns false
+PASS  an intact copy of the model opens
+PASS  Open() rejects every corrupted header   -> 13 mutations, accepted: none
+PASS  the restored header opens again
+PASS  an edge-penalty offset beyond the file is rejected or ignored (no crash)   -> opened; 
+PASS  an edge-penalty offset inside the header does not crash   -> opened
+PASS  Open() rejects a truncated file
+PASS  a model damaged after the header never crashes the decoder and paths stay consistent   -> 12 damaged models, 240 decodes, 0 inconsistent
+== 7b. collocation table: lemma rows, modifier form (v1.2.3) ==
+PASS  ConjOk accepts real conjugated endings only   -> 28 cases, 0 wrong
+PASS  IsGodanPotential: e-row + る / た (描ける, 撮れた), not the ば form
+PASS  lemma row, relaxed particle: 会場は|おさえてあります -> 押さえてあります   -> 押さえてあります  rest=5
+PASS  写真を|とりました -> 撮りました   -> 撮りました
+PASS  足が|むくむ is not a form of 向く   -> むくむ
+PASS  after を the reading かける is not the potential form 描ける   -> (no row)
+PASS  配置に|ついて stays the particle について   -> (no row)
+PASS  relaxed particles go through the lemma row: かたは|おもしろいと is not 肩が重い   -> (no row)
+PASS  かたが|おもくて -> 肩が   -> 肩が
+PASS  modifier form: とまった|やどは -> 泊まった   -> 泊まった
+PASS  modifier form: a formal noun decides nothing (いった|あと)   -> (no row)
+PASS  modifier form: たたんだ|あと is not 絶たん + だ   -> (no row)
+== 7c. v1.2.4: round-5 grammar rules, notation preferences, Kana numerals ==
+PASS  G43 lone か between nouns is the particle   -> おちゃかみずにしてください -> お茶か水にしてください
+PASS  G44 …中に, not 中二   -> おやすみちゅうにすみません -> お休み中にすみません
+PASS  G45 thing が + あわない is 合わない   -> ざいこがあわない -> 在庫が合わない
+PASS  G46 を + おいたら is 置いたら   -> げんかんにかぎをおいたら、わすれなくなった -> 玄関に鍵を置いたら、忘れなくなった
+PASS  G47 place + によって、 is 寄って   -> ほんやによって、ざっしをかった -> 本屋に寄って、雑誌を買った
+PASS  G47 keeps the particle によって when things differ   -> みせによってねだんがちがう -> 店によって値段が違う
+PASS  G52 その + けん is 件   -> そのけん、しょうちしました -> その件、承知しました
+PASS  G55 今期 in business talk   -> こんきのもくひょうにはとどきません -> 今期の目標には届きません
+PASS  G58 …まで + あいている is 開いている   -> ゆうびんきょくはよるしちじまであいている -> 郵便局は夜七時まで開いている
+PASS  notation: はまる in Hiragana   -> あみものにはまってる -> 編み物にはまってる
+PASS  notation: 引っ越し with okurigana   -> ひっこしさきがきまった -> 引っ越し先が決まった
+PASS  Kana numerals: に = 二 after で   -> ここからくるまでにじかんです -> ここから車で2時間です
+PASS  Kana numerals: を + にほん + ください is 二本   -> びーるをにほんください -> ビールを二本ください
+PASS  Kana numerals: a date   -> じゅうにがつにじゅうくにちからやすみです -> 十二月二十九日から休みです
+PASS  Kana numerals: に + 時間 stays the particle   -> じゅんびにじかんがかかる -> 準備に時間がかかる
+PASS  Kana numerals: 階 with a place   -> うけつけはにかいです -> 受付は二階です
+PASS  Kana numerals: が + にほん + 見つかった is 二本, not 日本   -> むしばがにほんみつかった -> 虫歯が二本見つかった
+PASS  Kana numerals: noun + に + 十五分 keeps the particle   -> ひるやすみにじゅうごふんだけめをとじる -> 昼休みに十五分だけ目を閉じる
+PASS  G63 ご紹介にあずかり in Hiragana   -> ごしょうかいにあずかりましたたなかです -> ご紹介にあずかりました田中です
+PASS  G66 organisation に + つとめ is 勤め   -> ぜんしょくではぎんこうにごねんかんつとめておりました -> 前職では銀行に五年間勤めておりました
+PASS  G68 の + きき + が悪い is 効き   -> えあこんのききがわるい -> エアコンの効きが悪い
+PASS  G69 ノート + かして is 貸して   -> のーとかして -> ノート貸して
+PASS  G70 きゅうこうです is 休講   -> らいしゅうはきゅうこうです -> 来週は休講です
+PASS  G73 ひは in a fire report is 火は   -> ひはやくにじかんごにけしとめられた -> 火は約二時間後に消し止められた
+PASS  G79 で + あってる is 合ってる   -> このみちであってる？ -> この道で合ってる？
+PASS  sentence-initial がちゃ is ガチャ   -> がちゃでばくしした -> ガチャで爆死した
+PASS  data: 平和 + きねん stays 記念   -> へいわきねんこうえんのちかくでおりた -> 平和記念公園の近くで降りた
+== 7d. v1.2.5: round-6 grammar rules, notation, Kana numerals, collocations ==
+PASS  G83 を + いっても is 言っても   -> なにをいってもむだだ -> 何を言っても無駄だ
+PASS  G83 ことを + いって is 言って   -> しつれいなことをいってしまった -> 失礼なことを言ってしまった
+PASS  G84 sentence-initial はじめて is 初めて   -> はじめてさんかしました -> 初めて参加しました
+PASS  G84 verb stem + はじめて stays 始めて   -> じむにかよいはじめてさんかげつ -> ジムに通い始めて三か月
+PASS  G87 念のため   -> ねんのためかくにんしてください -> 念のため確認してください
+PASS  G89 おおやさん is 大家さん   -> おおやさんにれんらくした -> 大家さんに連絡した
+PASS  G86 おしの is 推しの   -> おしのらいぶにいく -> 推しのライブに行く
+PASS  G94 family が + なくなって is 亡くなって   -> ちちがなくなってごねんになる -> 父が亡くなって五年になる
+PASS  notation: ねんざ / 捻挫 (both everyday Kanji since 2010)   -> ねんざしたあしがいたい -> 捻挫した足が痛い
+PASS  notation: たまる in Hiragana   -> ぽいんとがたまった -> ポイントがたまった
+PASS  Kana numerals: 米 + にごう is 二合   -> こめをにごうたいた -> 米を二合炊いた
+PASS  Kana numerals: を + にほん + 見た is 二本   -> えいがをにほんみた -> 映画を二本見た
+PASS  data: バラ + 剪定   -> ばらのせんていをした -> バラの剪定をした
+== 7e. v1.2.6: G96 / G97, notation, collocations ==
+PASS  G96 のが + よい in Hiragana   -> こまめにぬりなおすのがよい -> こまめに塗り直すのがよい
+PASS  G96 都合の + 良い / よい   -> ごつごうのよいひにちをおしえてください -> ご都合のよい日にちを教えてください
+PASS  G97 た + かいがあった   -> さんぽをつづけたかいがあった -> 散歩を続けたかいがあった
+PASS  G97 does not touch 貝殻   -> すなはまでかいがらをひろった -> 砂浜で貝殻を拾った
+PASS  notation: つらい in Hiragana   -> あるくのがつらかった -> 歩くのがつらかった
+PASS  notation: おかげさま   -> おかげさまでぶじにおわりました -> おかげさまで無事に終わりました
+PASS  notation: 棚卸し is not doubled   -> たなおろしはげつまつです -> 棚卸しは月末です
+PASS  data: 駐車券 + 提示   -> ちゅうしゃけんをていじしてください -> 駐車券を提示してください
+PASS  data: 同期 + と   -> どうきとらーめんをたべにいった -> 同期とラーメンを食べに行った
+PASS  data: 風邪薬 + 効く   -> かぜぐすりがよくきいた -> 風邪薬がよく効いた
+== 7f. v1.2.10: usage table, words typed alone, text before ==
+PASS  addy_use.bin is open next to the model   -> 5969087 strings
+PASS  alone: a loanword, not its Kana look-alike   -> びざ -> ビザ
+PASS  alone: a loanword   -> ぱす -> パス
+PASS  alone: a curated Latin name stays   -> うぃんどうず -> Windows
+PASS  alone: a curated Latin name stays   -> くろーど -> Claude
+PASS  alone: noun + suffix   -> にほんがわ -> 日本側
+PASS  alone: noun + suffix   -> にほんし -> 日本史
+PASS  alone: an everyday word before a buzzword   -> えんじょ -> 援助
+PASS  alone: an everyday word before a net name   -> かせん -> 河川
+PASS  alone: a dictionary word   -> はちまんぐう -> 八幡宮
+PASS  alone: a dictionary word keeps its Kanji   -> ぬれぎぬ -> 濡れ衣
+PASS  alone: a dictionary word keeps its Kanji   -> ちょうねくたい -> 蝶ネクタイ
+PASS  alone: no doubled okurigana   -> おとなり -> お隣
+PASS  alone: the commonest word of the reading   -> じしん -> 地震
+PASS  alone: the commonest word of the reading   -> かみ -> 紙
+PASS  alone: the numeral   -> さん -> 三
+PASS  a noun, not データ行こう   -> でーたいこう -> データ移行
+PASS  ... and the verb where it is one   -> からおけいこう -> カラオケ行こう
+PASS  usage: 薬を + 飲む   -> びょういんのくすりをのむ -> 病院の薬を飲む
+PASS  usage: a curated new word stays in a sentence   -> あおはるをみた -> アオハルを見た
+PASS  usage: a curated Latin name stays in a sentence   -> きょうはぐーぐるまっぷのはなしをした -> 今日はGoogleマップの話をした
+PASS  usage: a word the texts hardly show stays whole   -> ないしょくをしている -> 内職をしている
+PASS  alone: not 塩, a common word that is hardly ever read えん   -> えんが -> 円が
+PASS  alone: not 弦, which is mostly read げん   -> つるを -> 鶴を
+PASS  alone: not 人目   -> ひとめで -> 一目で
+PASS  alone: ゆうべ stays (昨夜 is typed さくや)   -> ゆうべは -> ゆうべは
+PASS  ... and in a sentence   -> ゆうべのかぜすごかったね -> ゆうべの風すごかったね
+PASS  ... さくや is 昨夜   -> さくやはありがとうございました -> 昨夜はありがとうございました
+PASS  text before: 田中|さん, 第|三; nothing is left over for the next conversion   -> さん / 三 / 三
+PASS  clauses: 三か月 is one   -> こうじは|さんかげつ|かかる
+PASS  clauses: 二階の   -> にかいの|へやを|つかう
+PASS  clauses: 五時までです   -> かいぎは|ごじまでです
+PASS  clauses: a noun and its particles   -> こんげつまつまでに|だす
+PASS  clauses: a name and さんは   -> やまださんは|くるの
+PASS  clauses: 一人ずつ   -> ひとりずつ|ならんで
+PASS  clauses: 何|着て is no number with a counter   -> なに|きて|いこうかな
+PASS  clauses: 第三|月曜日 neither   -> だい|さん|げつようびは|きゅうかんびです
+PASS  clauses: 明日|ちゃんと is not ちゃん + と   -> あした|ちゃんと|あやまろう
+PASS  clauses: 以上 stays, the rules for 空ける look for it   -> ろくじかん|いじょう|あけて|のむ
+PASS  clauses: typed alone, したのに is one clause (v1.2.10: した|のに)   -> したのに
+PASS  clauses: a word the user registered keeps its own   -> えきいんさんに|きいた / えきいん|さんに|きいた
+PASS  without addy_stat.bin the usage table and the v1.2.10 rules are off
+== 7g. v1.2.10: usage table file validation ==
+PASS  a missing table: Open() returns false, Cost(), Together() and Rare() are 0
+PASS  another file format is rejected
+PASS  the shipped table opens and finds 薬を飲む more usual than 薬を呑む
+PASS  ... 塩 is rarely read えん, 弦 rarely つる   -> 1632 / 1632
+PASS  Open() rejects every corrupted header   -> 16 mutations, accepted: none
+PASS  Open() rejects a truncated table
+PASS  v1.2.11: the shipped table has word units, classes, weights and the factors for single clauses   -> 55203 units, 31912 with classes, 1339091 weights
+PASS  v1.2.11: Open() rejects every corrupted second header   -> 14 mutations, accepted: none
+PASS  Open() rejects a file shorter than its header
+PASS  a table damaged after the header (also without a free entry) neither crashes nor hangs the decoder   -> 80 decodes in 7144 ms, 0 bad
+PASS  the shipped table opens again
+== 8. timing ==
+PASS  StatDecode of a ~40-kana sentence averages under 5 ms   -> 39 kana, 1795 lattice nodes: fresh lattice 2.0849 ms, reused lattice 1.9324 ms per StatDecode (1,000 iterations); result: 今日は天気がいいので友達と公園で散歩してから買い物に行きました
+PASS  StatDecode of a kMaxReading-long reading averages under 20 ms   -> 120 kana, 5646 lattice nodes: 5.3031 ms per StatDecode (200 iterations); whole-sentence ConstrainedCost on the 39-kana lattice: 0.0283 ms (cost 43612, sink 49600)
+
+SUMMARY: 294 passed, 0 failed

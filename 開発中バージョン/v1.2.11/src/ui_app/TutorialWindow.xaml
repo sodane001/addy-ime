@@ -1,0 +1,348 @@
+<Window x:Class="AddyIME.App.TutorialWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Addy IME チュートリアル"
+        Width="780"
+        Height="640"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="CanMinimize"
+        Background="{DynamicResource AddyBgBrush}"
+        FontFamily="Yu Gothic UI, Meiryo UI, Segoe UI">
+    <Window.Resources>
+        <Style x:Key="TutTitleStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="22" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="{DynamicResource AddySlateBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style x:Key="TutLeadStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="Foreground" Value="{DynamicResource AddyMutedBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="LineHeight" Value="21" />
+            <Setter Property="Margin" Value="0,6,0,18" />
+        </Style>
+        <Style x:Key="TutBodyStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="Foreground" Value="{DynamicResource AddySlateBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="LineHeight" Value="21" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="TutNoteStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource AddyMutedBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="LineHeight" Value="19" />
+        </Style>
+        <Style x:Key="TutKeyTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource AddySlateBrush}" />
+        </Style>
+        <Style x:Key="TutNumberStyle" TargetType="Border">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="CornerRadius" Value="13" />
+            <Setter Property="Background" Value="{DynamicResource AddyBlueBrush}" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="Margin" Value="0,0,12,0" />
+        </Style>
+        <Style x:Key="TutNumberTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="TutDotStyle" TargetType="Ellipse">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="8" />
+            <Setter Property="Margin" Value="4,0" />
+            <Setter Property="Fill" Value="{DynamicResource AddyBorderBrush}" />
+        </Style>
+        <Style x:Key="TutPracticeBoxStyle" TargetType="TextBox">
+            <Setter Property="Height" Value="46" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AddyBorderBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AddyInputBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AddySlateBrush}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource AddySlateBrush}" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header: logo + step counter -->
+        <DockPanel Grid.Row="0" Margin="28,20,28,0">
+            <Border DockPanel.Dock="Right" Background="{DynamicResource AddyBannerBgBrush}" CornerRadius="12" Padding="12,4" VerticalAlignment="Center">
+                <TextBlock x:Name="StepCounterText" Text="1 / 5" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AddyBlueBrush}" />
+            </Border>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Image Source="{DynamicResource AddyLogoImage}" Height="26" Stretch="Uniform" />
+                <TextBlock Text="チュートリアル" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddyMutedBrush}" VerticalAlignment="Center" Margin="12,2,0,0" />
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Page card -->
+        <Border Grid.Row="1" Margin="28,16,28,16" Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="12" Padding="30,26,22,22">
+            <!-- Scrolls only when the page does not fit (large text scaling / small screens) -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" Padding="0,0,8,4">
+            <Grid>
+
+                <!-- STEP 1: Welcome -->
+                <StackPanel x:Name="Step1" Visibility="Visible">
+                    <TextBlock Text="Addy IME へようこそ" Style="{StaticResource TutTitleStyle}" />
+                    <TextBlock Text="インストールが完了しました。基本の使い方を 1 分ほどでご案内します。" Style="{StaticResource TutLeadStyle}" />
+
+                    <Border Background="{DynamicResource AddySubCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="18,16">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,14">
+                                <Border Style="{StaticResource TutNumberStyle}"><TextBlock Text="1" Style="{StaticResource TutNumberTextStyle}" /></Border>
+                                <StackPanel>
+                                    <TextBlock Text="Addy IME に切り替える" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" />
+                                    <TextBlock Text="Windows のキーボード一覧から Addy IME を選びます。" Style="{StaticResource TutNoteStyle}" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,14">
+                                <Border Style="{StaticResource TutNumberStyle}"><TextBlock Text="2" Style="{StaticResource TutNumberTextStyle}" /></Border>
+                                <StackPanel>
+                                    <TextBlock Text="入力して変換する" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" />
+                                    <TextBlock Text="実際に文を入力して、変換と確定を試します。" Style="{StaticResource TutNoteStyle}" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,14">
+                                <Border Style="{StaticResource TutNumberStyle}"><TextBlock Text="3" Style="{StaticResource TutNumberTextStyle}" /></Border>
+                                <StackPanel>
+                                    <TextBlock Text="便利な操作を知る" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" />
+                                    <TextBlock Text="確定の取り消し、カタカナ・英数への変換、日付や計算の入力など。" Style="{StaticResource TutNoteStyle}" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                            <DockPanel>
+                                <Border Style="{StaticResource TutNumberStyle}"><TextBlock Text="4" Style="{StaticResource TutNumberTextStyle}" /></Border>
+                                <StackPanel>
+                                    <TextBlock Text="自分の言葉を登録する" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" />
+                                    <TextBlock Text="変換できなかった言葉を、その場で辞書に追加します。" Style="{StaticResource TutNoteStyle}" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="このチュートリアルは、設定画面のホームにある「使い方チュートリアル」からいつでも開き直せます。" Style="{StaticResource TutNoteStyle}" Margin="0,16,0,0" />
+                </StackPanel>
+
+                <!-- STEP 2: Switch to Addy IME -->
+                <StackPanel x:Name="Step2" Visibility="Collapsed">
+                    <TextBlock Text="Addy IME に切り替える" Style="{StaticResource TutTitleStyle}" />
+                    <TextBlock Text="Addy IME は、Windows のキーボード一覧に追加されています。使うときは一覧から選びます。" Style="{StaticResource TutLeadStyle}" />
+
+                    <DockPanel Margin="0,0,0,16">
+                        <Border Style="{StaticResource TutNumberStyle}"><TextBlock Text="1" Style="{StaticResource TutNumberTextStyle}" /></Border>
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <Border Style="{StaticResource KbdBadgeStyle}"><TextBlock Text="Win" Style="{StaticResource TutKeyTextStyle}" /></Border>
+                                <TextBlock Text="＋" Style="{StaticResource TutBodyStyle}" Margin="6,0" />
+                                <Border Style="{StaticResource KbdBadgeStyle}"><TextBlock Text="Space" Style="{StaticResource TutKeyTextStyle}" /></Border>
+                                <TextBlock Text="を押して、一覧から「Addy IME」を選びます。" Style="{StaticResource TutBodyStyle}" Margin="10,0,0,0" />
+                            </StackPanel>
+                            <TextBlock Text="Win キーを押したまま Space を押すたびに、選択が 1 つずつ移動します。" Style="{StaticResource TutNoteStyle}" Margin="0,6,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <DockPanel Margin="0,0,0,16">
+                        <Border Style="{StaticResource TutNumberStyle}"><TextBlock Text="2" Style="{StaticResource TutNumberTextStyle}" /></Border>
+                        <StackPanel>
+                            <TextBlock Text="マウスで選ぶこともできます。" Style="{StaticResource TutBodyStyle}" />
+                            <TextBlock Text="タスクバー右端にあるキーボードの切り替え表示をクリックして、一覧から「Addy IME」を選びます。" Style="{StaticResource TutNoteStyle}" Margin="0,6,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <DockPanel Margin="0,0,0,18">
+                        <Border Style="{StaticResource TutNumberStyle}"><TextBlock Text="3" Style="{StaticResource TutNumberTextStyle}" /></Border>
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <Border Style="{StaticResource KbdBadgeStyle}"><TextBlock Text="半角/全角" Style="{StaticResource TutKeyTextStyle}" /></Border>
+                                <TextBlock Text="で、日本語入力のオン・オフを切り替えます。" Style="{StaticResource TutBodyStyle}" Margin="10,0,0,0" />
+                            </StackPanel>
+                            <TextBlock Text="これまでの IME と同じ操作です。英語配列のキーボードでは Alt + ` でも切り替えられます。" Style="{StaticResource TutNoteStyle}" Margin="0,6,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Border Background="{DynamicResource AddyBannerBgBrush}" BorderBrush="{DynamicResource AddyBannerBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14,10">
+                        <TextBlock Style="{StaticResource TutNoteStyle}" Foreground="{DynamicResource AddySlateBrush}"
+                                   Text="一覧に「Addy IME」が出てこないときは、いちどサインアウトするか、パソコンを再起動してください。それでも出ない場合は、設定画面の「外観・システム」にある「キーボード一覧 (Win+Space) に再登録」を押してください。" />
+                    </Border>
+                </StackPanel>
+
+                <!-- STEP 3: Type and convert (practice) -->
+                <StackPanel x:Name="Step3" Visibility="Collapsed">
+                    <TextBlock Text="入力して変換する" Style="{StaticResource TutTitleStyle}" />
+                    <TextBlock Text="ローマ字で読みを入力し、Space で変換して、Enter で確定します。" Style="{StaticResource TutLeadStyle}" />
+
+                    <Grid Margin="0,0,0,18">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Background="{DynamicResource AddySubCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="14,12">
+                            <StackPanel>
+                                <TextBlock Text="1. 入力する" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" />
+                                <TextBlock Text="ローマ字で読みを打ちます。" Style="{StaticResource TutNoteStyle}" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="2" Background="{DynamicResource AddySubCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="14,12">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="2. " FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource KbdBadgeStyle}" Padding="7,1"><TextBlock Text="Space" Style="{StaticResource TutKeyTextStyle}" FontSize="12" /></Border>
+                                    <TextBlock Text=" で変換" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="もう一度押すと次の候補に移ります。" Style="{StaticResource TutNoteStyle}" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="4" Background="{DynamicResource AddySubCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="14,12">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="3. " FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource KbdBadgeStyle}" Padding="7,1"><TextBlock Text="Enter" Style="{StaticResource TutKeyTextStyle}" FontSize="12" /></Border>
+                                    <TextBlock Text=" で確定" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="Esc を押すと変換前の読みに戻ります。" Style="{StaticResource TutNoteStyle}" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <TextBlock Text="試してみましょう" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,6" />
+                    <TextBlock Style="{StaticResource TutBodyStyle}" Margin="0,0,0,8">
+                        <Run Text="Addy IME に切り替えてから、下の欄に " /><Run Text="きょうはいいてんきですね" FontWeight="SemiBold" Foreground="{DynamicResource AddyBlueBrush}" /><Run Text=" と入力して、Space → Enter を押してください。" />
+                    </TextBlock>
+                    <TextBox x:Name="PracticeBox" Style="{StaticResource TutPracticeBoxStyle}" TextChanged="PracticeBox_TextChanged" />
+                    <TextBlock x:Name="PracticeStatusText" Text="ローマ字では kyouhaiitenkidesune と打ちます。" FontSize="12.5" Foreground="{DynamicResource AddyMutedBrush}" TextWrapping="Wrap" Margin="2,8,0,0" />
+
+                    <TextBlock Text="入力の途中で、変換結果が先に表示されることがあります（リアルタイム自動変換）。合っていれば、そのまま Enter で確定できます。" Style="{StaticResource TutNoteStyle}" Margin="0,14,0,0" />
+                </StackPanel>
+
+                <!-- STEP 4: Handy operations -->
+                <StackPanel x:Name="Step4" Visibility="Collapsed">
+                    <TextBlock Text="便利な操作" Style="{StaticResource TutTitleStyle}" />
+                    <TextBlock Text="よく使う操作です。すべて覚える必要はありません。設定画面の「ショートカット・操作」でいつでも確認できます。" Style="{StaticResource TutLeadStyle}" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="170" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="36" />
+                            <RowDefinition Height="36" />
+                            <RowDefinition Height="36" />
+                            <RowDefinition Height="36" />
+                            <RowDefinition Height="36" />
+                            <RowDefinition Height="36" />
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource KbdBadgeStyle}"><TextBlock Text="Shift + ← / →" Style="{StaticResource TutKeyTextStyle}" /></Border>
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="変換中に、文節の区切りを短く・長くします。" Style="{StaticResource TutBodyStyle}" />
+
+                        <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource KbdBadgeStyle}"><TextBlock Text="Ctrl + Backspace" Style="{StaticResource TutKeyTextStyle}" Foreground="{DynamicResource AddyBlueBrush}" /></Border>
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="直前の確定を取り消して、変換をやり直します。" Style="{StaticResource TutBodyStyle}" />
+
+                        <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource KbdBadgeStyle}"><TextBlock Text="F6 / F7 / F8" Style="{StaticResource TutKeyTextStyle}" /></Border>
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="入力中の文字を、ひらがな / 全角カタカナ / 半角カタカナにします。" Style="{StaticResource TutBodyStyle}" />
+
+                        <Border Grid.Row="3" Grid.Column="0" Style="{StaticResource KbdBadgeStyle}"><TextBlock Text="F9 / F10" Style="{StaticResource TutKeyTextStyle}" /></Border>
+                        <TextBlock Grid.Row="3" Grid.Column="1" Text="全角英数 / 半角英数にします（連打で abc → ABC → Abc）。" Style="{StaticResource TutBodyStyle}" />
+
+                        <Border Grid.Row="4" Grid.Column="0" Style="{StaticResource KbdBadgeStyle}"><TextBlock Text="きょう / いま" Style="{StaticResource TutKeyTextStyle}" Foreground="{DynamicResource AddyGreenBrush}" /></Border>
+                        <TextBlock Grid.Row="4" Grid.Column="1" Text="変換すると、今日の日付や現在の時刻が候補に出ます。" Style="{StaticResource TutBodyStyle}" />
+
+                        <Border Grid.Row="5" Grid.Column="0" Style="{StaticResource KbdBadgeStyle}"><TextBlock Text="1+2=" Style="{StaticResource TutKeyTextStyle}" Foreground="{DynamicResource AddyGreenBrush}" /></Border>
+                        <TextBlock Grid.Row="5" Grid.Column="1" Text="式のあとに = を打つと、その場で計算結果が候補に出ます。" Style="{StaticResource TutBodyStyle}" />
+                    </Grid>
+
+                    <TextBlock Text="ここで自由に試せます" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,16,0,6" />
+                    <TextBox x:Name="FreeBox" Style="{StaticResource TutPracticeBoxStyle}" Height="42" FontSize="15" />
+                </StackPanel>
+
+                <!-- STEP 5: Register your own words / finish -->
+                <StackPanel x:Name="Step5" Visibility="Collapsed">
+                    <TextBlock Text="変換できない言葉は、その場で登録" Style="{StaticResource TutTitleStyle}" />
+                    <TextBlock Text="名前や専門用語など、思いどおりに変換できない言葉は辞書に追加できます。追加した語句は、直後から最優先の候補になります。" Style="{StaticResource TutLeadStyle}" />
+
+                    <DockPanel Margin="0,0,0,16">
+                        <Border DockPanel.Dock="Left" Style="{StaticResource KbdBadgeStyle}" VerticalAlignment="Top" MinWidth="118" Margin="0,0,14,0">
+                            <TextBlock x:Name="QuickAddKeyText" Text="Ctrl+Shift+A" Style="{StaticResource TutKeyTextStyle}" Foreground="{DynamicResource AddyGreenBrush}" HorizontalAlignment="Center" />
+                        </Border>
+                        <StackPanel>
+                            <TextBlock Text="クイック語句追加を開く" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" />
+                            <TextBlock Text="違う漢字で確定してしまった直後に押すと、その読みが入力済みの状態で開きます。正しい語句を入れて Enter を押すだけです。" Style="{StaticResource TutNoteStyle}" Margin="0,3,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <DockPanel Margin="0,0,0,16">
+                        <Border DockPanel.Dock="Left" Style="{StaticResource KbdBadgeStyle}" VerticalAlignment="Top" MinWidth="118" Margin="0,0,14,0">
+                            <TextBlock x:Name="SettingsKeyText" Text="Ctrl+Shift+S" Style="{StaticResource TutKeyTextStyle}" HorizontalAlignment="Center" />
+                        </Border>
+                        <StackPanel>
+                            <TextBlock Text="設定・ユーザー辞書を開く" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" />
+                            <TextBlock Text="登録した語句の一覧や、変換・外観の設定を変更できます。スタートメニューの「Addy IME 設定・ユーザー辞書」からも開けます。" Style="{StaticResource TutNoteStyle}" Margin="0,3,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <DockPanel Margin="0,0,0,16">
+                        <Border DockPanel.Dock="Left" Style="{StaticResource KbdBadgeStyle}" VerticalAlignment="Top" MinWidth="118" Margin="0,0,14,0">
+                            <TextBlock Text="候補を右クリック" Style="{StaticResource TutKeyTextStyle}" HorizontalAlignment="Center" />
+                        </Border>
+                        <StackPanel>
+                            <TextBlock Text="候補の並びを自分好みにする" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" />
+                            <TextBlock Text="候補を最優先に固定したり、順位を下げたり、表示しないようにできます。" Style="{StaticResource TutNoteStyle}" Margin="0,3,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <TextBlock Text="どちらのショートカットも、キーボードを Addy IME に切り替えているときに使えます。キーは設定画面の「ショートカット・操作」で変更できます。" Style="{StaticResource TutNoteStyle}" Margin="0,0,0,16" />
+
+                    <Border Background="{DynamicResource AddyBadgeBgBrush}" CornerRadius="10" Padding="16,12">
+                        <StackPanel>
+                            <TextBlock Text="準備ができました" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource AddyGreenBrush}" />
+                            <TextBlock Text="「完了」を押すとチュートリアルを閉じます。細かい設定をしたいときは「設定を開く」を押してください。" Style="{StaticResource TutNoteStyle}" Foreground="{DynamicResource AddySlateBrush}" Margin="0,3,0,0" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+            </ScrollViewer>
+        </Border>
+
+        <!-- Footer: skip / step dots / navigation -->
+        <Grid Grid.Row="2" Margin="28,0,28,20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="SkipButton" Grid.Column="0" Content="スキップ" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Click="Skip_Click" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Ellipse x:Name="Dot1" Style="{StaticResource TutDotStyle}" />
+                <Ellipse x:Name="Dot2" Style="{StaticResource TutDotStyle}" />
+                <Ellipse x:Name="Dot3" Style="{StaticResource TutDotStyle}" />
+                <Ellipse x:Name="Dot4" Style="{StaticResource TutDotStyle}" />
+                <Ellipse x:Name="Dot5" Style="{StaticResource TutDotStyle}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="OpenSettingsButton" Content="設定を開く" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Visibility="Collapsed" Click="OpenSettings_Click" />
+                <Button x:Name="BackButton" Content="戻る" Style="{StaticResource SecondaryButtonStyle}" MinWidth="76" Margin="0,0,8,0" Visibility="Collapsed" Click="Back_Click" />
+                <Button x:Name="NextButton" Content="はじめる" Style="{StaticResource PrimaryButtonStyle}" MinWidth="104" Click="Next_Click" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>
