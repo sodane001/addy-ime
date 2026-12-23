@@ -1,0 +1,8 @@
+set77	items=77 stat=0 expected=77 pass_space=70 pass_convert=72 pass_span=72 kana_mismatch=0 avg_space_ms=0.0426 avg_convert_ms=0.1079 timing=warm isolated=1
+basic143	items=143 stat=0 expected=0 pass_space=0 pass_convert=0 pass_span=0 kana_mismatch=0 avg_space_ms=0.0578 avg_convert_ms=0.0697 timing=warm isolated=1
+long300	items=300 stat=0 expected=0 pass_space=0 pass_convert=0 pass_span=0 kana_mismatch=0 avg_space_ms=0.2057 avg_convert_ms=0.2501 timing=warm isolated=1
+trending263	items=263 stat=0 expected=0 pass_space=0 pass_convert=0 pass_span=0 kana_mismatch=0 avg_space_ms=0.0261 avg_convert_ms=0.0246 timing=warm isolated=1
+pre12_real60	items=60 stat=0 expected=60 pass_space=60 pass_convert=60 pass_span=55 kana_mismatch=0 avg_space_ms=0.0421 avg_convert_ms=0.0795 timing=warm isolated=1
+pre12_regress67	items=67 stat=0 expected=67 pass_space=61 pass_convert=67 pass_span=53 kana_mismatch=6 avg_space_ms=0.0333 avg_convert_ms=0.0761 timing=warm isolated=1
+pre12_stress118	items=118 stat=0 expected=118 pass_space=118 pass_convert=118 pass_span=118 kana_mismatch=0 avg_space_ms=0.0838 avg_convert_ms=0.1471 timing=warm isolated=1
+pre12_round2_57	items=57 stat=0 expected=57 pass_space=57 pass_convert=57 pass_span=57 kana_mismatch=0 avg_space_ms=0.0987 avg_convert_ms=0.1672 timing=warm isolated=1

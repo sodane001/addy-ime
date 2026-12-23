@@ -1,0 +1,6 @@
+# Addy IME v1.2.4: rows added while checking the regressions of the v1.2.4 data (see colloc_v124_guide.md)
+# 薬剤師さんに|飲み|合わせを: さん + 会う must not reach over 飲み
+のみ	飲み	あわせ	合わせ	-	B
+# 平和を祈念する (the row 平和 + 祈念 itself met 平和|記念|公園)
+へいわ	平和	きねんする	祈念する	を	B
+へいわ	平和	きねんし	祈念し	を	B

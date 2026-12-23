@@ -1,0 +1,154 @@
+PASS  the dictionaries open
+== 1. the text before the sentence ==
+PASS  alone: 熱いお茶が飲みたい
+PASS  after a sentence with 。: 熱いお茶が飲みたい
+PASS  after a sentence without 。: 明日は雨が降るらしい
+PASS  after its own beginning: 書いた
+PASS  after its own beginning: 描いた
+== 2. digits ==
+PASS  3じにえきのまえであう 3時に駅の前で会う
+PASS  10じはんにおわる 10時半に終わる
+PASS  2かいめのもうしこみ 2回目の申し込み
+PASS  3がいのかいぎしつ 3階の会議室
+PASS  4がつからしゃかいじん 4月から社会人
+PASS  さらを3まいあらう 皿を3枚洗う
+PASS  12がつ25にちによやくする 12月25日に予約する
+PASS  1じかんいじょうまった 1時間以上待った
+PASS  5にんでたべる 5人で食べる
+PASS  1000えんではらう 1000円で払う
+== 3. English words typed with the Shift key ==
+PASS  Exceldehyouwotsukuru Excelで表を作る
+PASS  LINEdehenjisuru LINEで返事する
+PASS  iPhone15wokatta iPhone15を買った
+PASS  Windows11ninaosu Windows11に直す
+PASS  A4noyoushinoinsatsu A4の用紙の印刷
+PASS  SwitchwoTVnitsunagu SwitchをTVにつなぐ
+PASS  YouTubewo1jikanmita YouTubeを1時間見た
+PASS  asanoZoomniokureta 朝のZoomに遅れた
+PASS  kyouhaTeamsdekaigi 今日はTeamsで会議
+PASS  Aguminosensei A組の先生
+PASS  Kyouhasamui is Japanese
+PASS  Ashitahahareru is Japanese
+PASS  Todoitahakowoaketa is Japanese
+PASS  Hashittakyoriwokirokusuru is Japanese
+PASS  Tanakasanniau is Japanese
+PASS  kyouhasamui is Japanese
+PASS  arigatou is Japanese
+PASS  Toyota stays as it was typed
+PASS  Yokohama stays as it was typed
+PASS  Ramen stays as it was typed
+PASS  Matsumotokiyoshi stays as it was typed
+PASS  Excel stays as it was typed
+== 4. a clause cut anew ==
+PASS  天気がいいので|ふくをあらう 服を洗う
+PASS  明日の|かいぎのしりょうを 会議の資料を
+PASS  早く|いえにかえって 家に帰って
+PASS  明日の|3じにえきで 3時に駅で
+PASS  the sentence stays as it was: 作る
+== 5. the candidate list ==
+PASS  いとうさんは: 伊藤さんは among the first 1   -> 伊藤さんは/伊東さんは/伊藤さん派/伊豆さんは/翫さんは/伊藤サンは/伊藤さん葉/イトウサンハ/いとうさんは
+PASS  いとうさんは: 伊東さんは among the first 3   -> 伊藤さんは/伊東さんは/伊藤さん派/伊豆さんは/翫さんは/伊藤サンは/伊藤さん葉/イトウサンハ/いとうさんは
+PASS  かみを: 髪を among the first 4   -> 髪を/神を/上を/紙を/加味を/噛みを/祇を/カミヲ/かみを
+PASS  かみを: 紙を among the first 5   -> 髪を/神を/上を/紙を/加味を/噛みを/祇を/カミヲ/かみを
+PASS  にじかん: 2時間 among the first 3   -> 二時間/2時間/に時間/似時間/虹感/荷時間/二時感/ニジカン/にじかん
+PASS  かいて: 書いて among the first 3   -> 書いて/描いて/買い手/掻いて/欠いて/嗅いて/買手/回転寿司/回転寿司アクセス
+PASS  かいて: 描いて among the first 4   -> 書いて/描いて/買い手/掻いて/欠いて/嗅いて/買手/回転寿司/回転寿司アクセス
+PASS  さいとうさん: 斉藤さん among the first 4   -> 斉藤さん/斎藤さん/齋藤さん/齊藤さん/再倒産/西島さん/最倒産/サイトウサン/さいとうさん
+PASS  さいとうさん: 齋藤さん among the first 9   -> 斉藤さん/斎藤さん/齋藤さん/齊藤さん/再倒産/西島さん/最倒産/サイトウサン/さいとうさん
+PASS  あつい: 暑い among the first 3   -> 暑い/熱い/厚い/🔥/篤い/アツい/淳い/アツイ/あつい
+PASS  あつい: 熱い among the first 3   -> 暑い/熱い/厚い/🔥/篤い/アツい/淳い/アツイ/あつい
+PASS  あつい: 厚い among the first 4   -> 暑い/熱い/厚い/🔥/篤い/アツい/淳い/アツイ/あつい
+PASS  いとうさんは: no entry twice, Hiragana and Katakana are there   -> 伊藤さんは/伊東さんは/伊藤さん派/伊豆さんは/翫さんは/伊藤サンは/伊藤さん葉/イトウサンハ/いとうさんは/以東さんは/伊藤産は/伊藤さん歯/井藤さんは/尹東さんは/イトウさんは/伊藤山は/伊島さんは/伊藤さん波/伊藤酸は/伊藤三は/井頭さんは/市東さんは/井東さんは/伊東産は/伊東山は/い等さんは/猪頭さんは
+PASS  かいぎの: no entry twice, Hiragana and Katakana are there   -> 会議の/懐疑の/会議ノ/回議の/会議之/会議野/会技の/カイギノ/かいぎの/買い切の/海技の/回技の/階技の/解技の/か意義の/快技の/買技の/介技の/買い技の/懐疑ノ/海儀の/会着の/海着の/海義の/貝技の/過意義の/回儀の/会議の合間/会議の後/会議の運営
+PASS  あした: no entry twice, Hiragana and Katakana are there   -> 明日/朝/芦田/2026年12月23日/2026/12/23/12月23日(水)/明日よろしくお願いします/明日アイス/あした/アシタ/悪した/足田/晨/葦田/褪した/惡した/阿下/旦/令和8年12月23日/足た/脚た/足他/あ舌/あ下/亜した/亜下/葦た/明日アイスアクセス/明日アイス圧縮
+PASS  ありがとうございます: no entry twice, Hiragana and Katakana are there   -> ありがとうございます/有難うございます/有り難うございます/ありがとう御座います/有りがとうございます/難有うございます/有難う御座います/アリガトウゴザイマス/アリガトウございます/あり難うございます/ありがとうござい増す/在り難うございます/ありがとうゴザイマス/ありがとうゴザイます/有り難う御座います/アリガトうございます/有りがとう御座います/難有う御座います/有難うゴザイマス/アリガトウ御座います/あり難う御座います/在り難う御座います/有り難うゴザイマス
+PASS  とうきょう: no entry twice, Hiragana and Katakana are there   -> 東京/TOKYO/🗼/東京iOS/東京アイス/東響/当教/トウキョウ/とうきょう/冬響/凍京/東教/当卿/当凶/当強/当境/当経/当興/当京/当供/当狂/等教/とう今日/等鏡/当挟/等強/党鏡/東京iPad/東京iPhone
+PASS  せんたくする: no entry twice, Hiragana and Katakana are there   -> 選択する/洗濯する/洗たくする/千択する/選択刷る/洗濯刷る/線託する/センタクスル/せんたくする/選択剃る/選択摺る/千卓する/選択擦る/選択磨る
+PASS  きれいな: no entry twice, Hiragana and Katakana are there   -> きれいな/綺麗な/キレイな/奇麗な/きれい名/きれい菜/綺麗名/キレイナ/綺麗菜/きれい無/きれい那/き玲奈/キレイ名/気玲奈/綺麗無/生玲奈/きれい奈/気令な/切れ否/気例な/紀玲奈/来令な/着令な/着例な/亀齢な/キレイ菜/木令な
+PASS  みつもりしょを: no entry twice, Hiragana and Katakana are there   -> 見積書を/見積もり書を/見積もり所を/見積書ヲ/見積所を/見積り書を/見積もり署を/ミツモリショヲ/みつもりしょを/見積署を/見積り所を/見積もり処を/見積処を/見積もりしょを/見積り署を/見積しょを/見積もり書ヲ/見積り処を/三森書を/三森所を/見積りしょを/見積もり所ヲ/みつもり書を/見積所ヲ/見積り書ヲ/三盛所を/三盛書を
+PASS  ごかくに: the first candidate is no prediction   -> 互角に/ご角煮/五角煮/五角に/御角煮/五画に/誤角煮/ご確認よろしくお願いします/ご確認ください
+PASS  ごけんと: the first candidate is no prediction   -> 五件と/五軒と/五県と/ご県と/ご検と/ご剣と/五券と/ご検討よろしくお願いいたします/ゴケント
+PASS  ごそうだ: the first candidate is no prediction   -> ご操舵/護送だ/五層だ/誤送だ/五そうだ/語そうだ/ご操だ/ご相談があります/ゴソウダ
+PASS  ごりょう: the first candidate is no prediction   -> 御陵/御料/五両/ご量/五稜/五料/五量/ご了承ください/ゴリョウ
+PASS  ごへんし: the first candidate is no prediction   -> ご変死/ご偏し/五篇し/ご変視/五偏し/ご変し/五篇士/ご返信ありがとうございます/ゴヘンシ
+== 6. personal learning ==
+PASS  before: 伊藤さんと話す
+PASS  what was accepted as shown is not learned
+PASS  ... and nothing is written
+PASS  another candidate is learned
+PASS  the name in other sentences: 伊東さんと話す
+PASS  ... and in others: 昨日伊東さんに会った
+PASS  ... not with learning switched off: 伊藤さんと話す
+PASS  ... also after a restart: 伊東さんと話す
+PASS  taken back (Ctrl+BS): 伊藤さんと話す
+PASS  another spelling of the same word is learned
+PASS  子供 everywhere: 子供の頃の写真
+PASS  a word that only sounds alike is learned for its clause ...
+PASS  ... but not against the words around: 今日は朝から本当に暑い
+PASS  ... alone it comes first: 熱い
+PASS  ... until it is taken back: 暑い
+PASS  learning files of older versions do no harm: 明日の会議の資料を送る
+PASS  ... 今日は雨が降る
+PASS  ... 熱いお茶を飲む
+== 7. a registered word goes first ==
+PASS   Addy IMEを使う
+PASS  alone: Addy IME   -> Addy IME/Addy/アディア/アディアム/アディ/あでぃ/アディエマス
+== 8. typed key by key ==
+PASS  every beginning of 311 texts is converted
+== 9. verbs and adjectives, alone and in short sentences ==
+PASS   死にたい
+PASS   死んで
+PASS   死ななければよかった
+PASS   渡しそう
+PASS   渡し終わった
+PASS   頼み方
+PASS   寝方
+PASS   見なくてもいい
+PASS   売らなくてもいい
+PASS   着始めた
+PASS   落とそう
+PASS   拾うと
+PASS   呼ぼうかな
+PASS   やります
+PASS   昨夜
+PASS   今日ですか
+PASS   寒いし
+PASS   太いね
+PASS   細かかった
+PASS   病気で死なずに済んだ
+PASS   子供を起こし方
+PASS   名前を知りに行く
+PASS   字が細かくなる
+PASS   字が細かくないと見づらい
+PASS   部屋が暖かくなる
+PASS   手紙を書く
+PASS   きれいな字を書く
+PASS   退院してから初めて外に出た
+PASS   引っ越してから初めての冬
+PASS   話を聞いて初めて知った
+PASS   去年から始めて続けている
+PASS   来週から始めてください
+PASS   準備してから始めてください
+PASS   始めてから三年になる
+PASS   一勝二敗で終わった
+PASS   三勝二敗
+PASS   一生忘れない
+PASS   声で
+PASS   なり手
+PASS   売り手
+PASS   切手が
+PASS   商事の
+PASS   障子が
+PASS   取り付け工事の
+PASS   細かい泡が
+PASS   私の
+PASS   海に
+PASS   高田
+PASS   白石
+PASS   岩瀬
+PASS   王子役
+PASS  after 誠に: 勝手ながら
+PASS  after 過去: 最多と
+PASS  after 封筒に: 切手は
+
+SUMMARY: 143 passed, 0 failed
