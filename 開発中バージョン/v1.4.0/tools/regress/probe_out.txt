@@ -1,0 +1,199 @@
+あめがふる
+  best: 雨がフル   cost=10529   clauses: 雨が|フル   nodes=99
+    | あめ -> 雨   conn(0,1851)=1067  word=3758  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | ふる -> フル   conn(369,1931)=1295  word=3080  lid=1931 rid=1931  dict
+      EOS   conn(1931,0)=0
+  alt : 雨が降る   cost=11324   (+795 over the best path)
+    | あめ -> 雨   conn(0,1851)=1067  word=3758  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | ふる -> 降る   conn(369,837)=1759  word=3411  lid=837 rid=837  dict
+      EOS   conn(837,0)=0
+  alt : 雨がフル   cost=10529   (+0 over the best path)
+    | あめ -> 雨   conn(0,1851)=1067  word=3758  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | ふる -> フル   conn(369,1931)=1295  word=3080  lid=1931 rid=1931  dict
+      EOS   conn(1931,0)=0
+
+あしたはあめがふるでしょう
+  best: 明日は雨がフルでしょう   cost=19608   clauses: 明日は|雨が|フルでしょう   nodes=407
+    | あした -> 明日   conn(0,1909)=2176  word=3104  lid=1909 rid=1909  dict
+      は -> は   conn(1909,283)=1331  word=0  lid=283 rid=283  dict
+    | あめ -> 雨   conn(283,1851)=920  word=3758  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | ふる -> フル   conn(369,1931)=1295  word=3080  lid=1931 rid=1931  dict
+      でしょう -> でしょう   conn(1931,172)=1364  word=1251  lid=172 rid=172  dict
+      EOS   conn(172,0)=0
+  alt : 明日は雨が降るでしょう   cost=21826   (+2218 over the best path)
+    | あした -> 明日   conn(0,1909)=2176  word=3104  lid=1909 rid=1909  dict
+      は -> は   conn(1909,283)=1331  word=0  lid=283 rid=283  dict
+    | あめ -> 雨   conn(283,1851)=920  word=3758  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | ふる -> 降る   conn(369,837)=1759  word=3411  lid=837 rid=837  dict
+      でしょう -> でしょう   conn(837,183)=3816  word=222  lid=183 rid=35  dict
+      EOS   conn(35,0)=0
+
+はしをわたる
+  best: 橋をわたる   cost=11101   clauses: 橋を|わたる   nodes=163
+    | はし -> 橋   conn(0,1851)=1067  word=4441  lid=1851 rid=1851  dict
+      を -> を   conn(1851,379)=1167  word=0  lid=379 rid=379  dict
+    | わたる -> わたる   conn(379,837)=1317  word=3109  lid=837 rid=837  dict
+      EOS   conn(837,0)=0
+  alt : 橋を渡る   cost=11260   (+159 over the best path)
+    | はし -> 橋   conn(0,1851)=1067  word=4441  lid=1851 rid=1851  dict
+      を -> を   conn(1851,379)=1167  word=0  lid=379 rid=379  dict
+    | わたる -> 渡る   conn(379,837)=1317  word=3268  lid=837 rid=837  dict
+      EOS   conn(837,0)=0
+  alt : 橋をわたる   cost=11101   (+0 over the best path)
+    | はし -> 橋   conn(0,1851)=1067  word=4441  lid=1851 rid=1851  dict
+      を -> を   conn(1851,379)=1167  word=0  lid=379 rid=379  dict
+    | わたる -> わたる   conn(379,837)=1317  word=3109  lid=837 rid=837  dict
+      EOS   conn(837,0)=0
+
+きょうはいいてんきです
+  best: 今日はいい天気です   cost=13927   clauses: 今日は|いい天気です   nodes=486
+    | きょう -> 今日   conn(0,1913)=4229  word=121  lid=1913 rid=1913  dict
+      は -> は   conn(1913,283)=498  word=0  lid=283 rid=283  dict
+    | いいてんき -> いい天気   conn(283,2459)=3412  word=3418  lid=2459 rid=1851  dict
+      です -> です   conn(1851,172)=2207  word=42  lid=172 rid=172  dict
+      EOS   conn(172,0)=0
+  alt : 今日はいい天気です   cost=13927   (+0 over the best path)
+    | きょう -> 今日   conn(0,1913)=4229  word=121  lid=1913 rid=1913  dict
+      は -> は   conn(1913,283)=498  word=0  lid=283 rid=283  dict
+    | いいてんき -> いい天気   conn(283,2459)=3412  word=3418  lid=2459 rid=1851  dict
+      です -> です   conn(1851,172)=2207  word=42  lid=172 rid=172  dict
+      EOS   conn(172,0)=0
+  alt : 今日は良い天気です   cost=15512   (+1585 over the best path)
+    | きょう -> 今日   conn(0,1913)=4229  word=121  lid=1913 rid=1913  dict
+      は -> は   conn(1913,283)=498  word=0  lid=283 rid=283  dict
+    | いいてんき -> 良い天気   conn(283,2429)=3413  word=5002  lid=2429 rid=1851  dict
+      です -> です   conn(1851,172)=2207  word=42  lid=172 rid=172  dict
+      EOS   conn(172,0)=0
+
+くすりがきいた
+  best: 薬が聞いた   cost=10983   clauses: 薬が|聞いた   nodes=273
+    | くすり -> 薬   conn(0,1851)=1067  word=4339  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | きい -> 聞い   conn(369,726)=2308  word=1244  lid=726 rid=726  dict
+      た -> た   conn(726,142)=696  word=0  lid=142 rid=142  dict
+      EOS   conn(142,0)=0
+  alt : 薬が効いた   cost=12182   (+1199 over the best path)
+    | くすり -> 薬   conn(0,1851)=1067  word=4339  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | きい -> 効い   conn(369,726)=2308  word=2443  lid=726 rid=726  dict
+      た -> た   conn(726,142)=696  word=0  lid=142 rid=142  dict
+      EOS   conn(142,0)=0
+  alt : 薬が聞いた   cost=10983   (+0 over the best path)
+    | くすり -> 薬   conn(0,1851)=1067  word=4339  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | きい -> 聞い   conn(369,726)=2308  word=1244  lid=726 rid=726  dict
+      た -> た   conn(726,142)=696  word=0  lid=142 rid=142  dict
+      EOS   conn(142,0)=0
+
+かみにかく
+  best: 上に書く   cost=9186   clauses: 上に|書く   nodes=255
+    | かみ -> 上   conn(0,1856)=4057  word=440  lid=1856 rid=1856  dict
+      に -> に   conn(1856,372)=726  word=0  lid=372 rid=372  dict
+    | かく -> 書く   conn(372,723)=2554  word=1409  lid=723 rid=723  dict
+      EOS   conn(723,0)=0
+  alt : 紙に書く   cost=10651   (+1465 over the best path)
+    | かみ -> 紙   conn(0,1851)=1067  word=4340  lid=1851 rid=1851  dict
+      に -> に   conn(1851,372)=1281  word=0  lid=372 rid=372  dict
+    | かく -> 書く   conn(372,723)=2554  word=1409  lid=723 rid=723  dict
+      EOS   conn(723,0)=0
+  alt : 上に書く   cost=9186   (+0 over the best path)
+    | かみ -> 上   conn(0,1856)=4057  word=440  lid=1856 rid=1856  dict
+      に -> に   conn(1856,372)=726  word=0  lid=372 rid=372  dict
+    | かく -> 書く   conn(372,723)=2554  word=1409  lid=723 rid=723  dict
+      EOS   conn(723,0)=0
+
+ぴあのをひく
+  best: ピアノを引く   cost=10785   clauses: ピアノを|引く   nodes=112
+    | ぴあの -> ピアノ   conn(0,1841)=1247  word=3966  lid=1841 rid=1841  dict
+      を -> を   conn(1841,379)=1263  word=0  lid=379 rid=379  dict
+    | ひく -> 引く   conn(379,723)=2264  word=2045  lid=723 rid=723  dict
+      EOS   conn(723,0)=0
+  alt : ピアノを弾く   cost=12888   (+2103 over the best path)
+    | ぴあの -> ピアノ   conn(0,1841)=1247  word=3966  lid=1841 rid=1841  dict
+      を -> を   conn(1841,379)=1263  word=0  lid=379 rid=379  dict
+    | ひく -> 弾く   conn(379,723)=2264  word=4148  lid=723 rid=723  dict
+      EOS   conn(723,0)=0
+  alt : ピアノを引く   cost=10785   (+0 over the best path)
+    | ぴあの -> ピアノ   conn(0,1841)=1247  word=3966  lid=1841 rid=1841  dict
+      を -> を   conn(1841,379)=1263  word=0  lid=379 rid=379  dict
+    | ひく -> 引く   conn(379,723)=2264  word=2045  lid=723 rid=723  dict
+      EOS   conn(723,0)=0
+
+にもつがおもい
+  best: 荷物が思い   cost=9903   clauses: 荷物が|思い   nodes=196
+    | にもつ -> 荷物   conn(0,1851)=1067  word=4045  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | おもい -> 思い   conn(369,829)=3084  word=378  lid=829 rid=829  dict
+      EOS   conn(829,0)=0
+  alt : 荷物が重い   cost=10567   (+664 over the best path)
+    | にもつ -> 荷物   conn(0,1851)=1067  word=4045  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | おもい -> 重い   conn(369,2425)=1689  word=2437  lid=2425 rid=2425  dict
+      EOS   conn(2425,0)=0
+  alt : 荷物が思い   cost=9903   (+0 over the best path)
+    | にもつ -> 荷物   conn(0,1851)=1067  word=4045  lid=1851 rid=1851  dict
+      が -> が   conn(1851,369)=1329  word=0  lid=369 rid=369  dict
+    | おもい -> 思い   conn(369,829)=3084  word=378  lid=829 rid=829  dict
+      EOS   conn(829,0)=0
+
+ほてるにとまる
+  best: ホテルに止まる   cost=10781   clauses: ホテルに|止まる   nodes=177
+    | ほてる -> ホテル   conn(0,1851)=1067  word=3525  lid=1851 rid=1851  dict
+      に -> に   conn(1851,372)=1281  word=0  lid=372 rid=372  dict
+    | とまる -> 止まる   conn(372,837)=1705  word=3203  lid=837 rid=837  dict
+      EOS   conn(837,0)=0
+  alt : ホテルに泊まる   cost=11214   (+433 over the best path)
+    | ほてる -> ホテル   conn(0,1851)=1067  word=3525  lid=1851 rid=1851  dict
+      に -> に   conn(1851,372)=1281  word=0  lid=372 rid=372  dict
+    | とまる -> 泊まる   conn(372,837)=1705  word=3636  lid=837 rid=837  dict
+      EOS   conn(837,0)=0
+  alt : ホテルに止まる   cost=10781   (+0 over the best path)
+    | ほてる -> ホテル   conn(0,1851)=1067  word=3525  lid=1851 rid=1851  dict
+      に -> に   conn(1851,372)=1281  word=0  lid=372 rid=372  dict
+    | とまる -> 止まる   conn(372,837)=1705  word=3203  lid=837 rid=837  dict
+      EOS   conn(837,0)=0
+
+おなかすいたからなにかたべたい
+  best: お腹吹田からなにか食べたい   cost=25743   clauses: お腹|吹田から|なにか|食べたい   nodes=769
+    | おなか -> お腹   conn(0,1851)=1067  word=4213  lid=1851 rid=1851  dict
+    | すいた -> 吹田   conn(1851,1924)=3030  word=4209  lid=1924 rid=1924  dict
+      から -> から   conn(1924,368)=2069  word=0  lid=368 rid=368  dict
+    | なにか -> なにか   conn(368,16)=2230  word=3039  lid=16 rid=16  dict
+    | たべ -> 食べ   conn(16,701)=1705  word=2086  lid=701 rid=701  dict
+      たい -> たい   conn(701,152)=2095  word=0  lid=152 rid=152  dict
+      EOS   conn(152,0)=0
+  alt : お腹空いたから何か食べたい   cost=26986   (+1243 over the best path)
+    | おなか -> お腹   conn(0,1851)=1067  word=4213  lid=1851 rid=1851  dict
+    | すい -> 空い   conn(1851,726)=4275  word=2756  lid=726 rid=726  dict
+      た -> た   conn(726,142)=696  word=0  lid=142 rid=142  dict
+      から -> から   conn(142,330)=2392  word=0  lid=330 rid=330  dict
+    | なに -> 何   conn(330,1906)=2706  word=1095  lid=1906 rid=1906  dict
+      か -> か   conn(1906,325)=1336  word=0  lid=325 rid=325  dict
+    | たべ -> 食べ   conn(325,701)=2269  word=2086  lid=701 rid=701  dict
+      たい -> たい   conn(701,152)=2095  word=0  lid=152 rid=152  dict
+      EOS   conn(152,0)=0
+  alt : お腹すいたから何か食べたい   cost=27635   (+1892 over the best path)
+    | おなか -> お腹   conn(0,1851)=1067  word=4213  lid=1851 rid=1851  dict
+    | すい -> すい   conn(1851,726)=4275  word=3405  lid=726 rid=726  dict
+      た -> た   conn(726,142)=696  word=0  lid=142 rid=142  dict
+      から -> から   conn(142,330)=2392  word=0  lid=330 rid=330  dict
+    | なに -> 何   conn(330,1906)=2706  word=1095  lid=1906 rid=1906  dict
+      か -> か   conn(1906,325)=1336  word=0  lid=325 rid=325  dict
+    | たべ -> 食べ   conn(325,701)=2269  word=2086  lid=701 rid=701  dict
+      たい -> たい   conn(701,152)=2095  word=0  lid=152 rid=152  dict
+      EOS   conn(152,0)=0
+
+よろしくおねがいします
+  best: よろしくおねがいします   cost=7704   clauses: よろしくおねがいします   nodes=502
+    | よろしくおねがいします -> よろしくおねがいします   conn(0,12)=2454  word=5250  lid=12 rid=240  dict
+      EOS   conn(240,0)=0
+  alt : よろしくお願いします   cost=9141   (+1437 over the best path)
+    | よろしく -> よろしく   conn(0,12)=2454  word=2116  lid=12 rid=12  dict
+    | おねがいします -> お願いします   conn(12,1841)=999  word=3572  lid=1841 rid=240  dict
+      EOS   conn(240,0)=0
+

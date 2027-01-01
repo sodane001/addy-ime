@@ -1,0 +1,1069 @@
+{
+  "inputs": {
+    "long138": "99d31f75e9abde8777491867f1ccfced6784cb183fb6bca7243208bc840154d3",
+    "senses138": "74cff6cff203b46ceae78db4f66e010b774caca3be2a1417542be596c940631e",
+    "short138": "1ec13207193be62327d642e4fcf12112ed38cd9a7d38b0d6d0eacff875458d66"
+  },
+  "schema": "addy138-mask-1",
+  "score_sha256": "6c086343ebc39a03cba3e0e5285ff10c455884e78fda24715e042b1ab45fa032",
+  "sources": [
+    {
+      "count": 35141,
+      "file": "choices/data.json",
+      "group": "choices",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "44628441f52b68f032802366a1f0c682243ef753ef3e340020182df48de3a528"
+    },
+    {
+      "count": 110604,
+      "file": "left/data.json",
+      "group": "left",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x400010200000000000000000000000000000000000000000072000000ca8101000000000000000000892000000188002800000000000040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000001000000000000020000000000000000000000000000000000000000",
+          "reading": "0x2600a55380000000000000000000000000000000000000000072491414ca81990000000000000001008920000001a8496a00000000000040000000000000000008000000000000000000002000000000000004040020000100008000000000000040000000000000000000000000080000040000000000000000100000000000148000001004000800000020000040000010400000001001000090000008000",
+          "spelling": "0x2e00a55380000000000000000000000000000000000000000032481414d8c1d90000000000000001008920000001a84b6a00000000000040000000000000000008000000000000000000002000000000000004040020000100008000000000000040000000000000000000000000080000040000000000000000100000000000148000001004000800000020000040000010400000001001000090000008000"
+        }
+      },
+      "sha256": "2a478a43b40fe383b107e15cca618a6a7ef8cdab0d9b29372b8923c19e9ac7f0"
+    },
+    {
+      "count": 71136,
+      "file": "extra/data.json",
+      "group": "extra",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "c61c391bda984fe7e2e1ce87b9f6f61e470c49eb95be11c7fef88496ae28273b"
+    },
+    {
+      "count": 636,
+      "file": "grammar/ackguard.tsv",
+      "group": "other",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "4f1f18e465cfb8f07d55788577962a7e39108bfbb909bd65fd870725a4915400"
+    },
+    {
+      "count": 5239,
+      "file": "grammar/ackreal.tsv",
+      "group": "other",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "5b1b6082063ba7162879635c0a6a3f32da5ea68996145bd179309ad1e5056ded"
+    },
+    {
+      "count": 4327,
+      "file": "grammar/adj.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x8000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "spelling": "0x8000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "sha256": "21cb91e21aab74ff5e454c0a6e2f2bc70211741bf0829fe149f996a6e7493ae2"
+    },
+    {
+      "count": 7498,
+      "file": "grammar/auxiliaries.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "ddd15239eb3876b2fc74bfcd6ed04a6c8270499732ca4cbad3a142c14dbf61eb"
+    },
+    {
+      "count": 10997,
+      "file": "grammar/chat.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x1000000000000000000080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "reading": "0x1000000000000000000080001000000000000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000005000000000000100002000000000000000000000000000000000",
+          "spelling": "0x1000000000000000000080001000000000000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000005000000000000100002000000000000000000000000000000000"
+        }
+      },
+      "sha256": "e711ede3a98a722d7de59328ccc82cc10271f5f610eb9cb99043c49b8e55a99a"
+    },
+    {
+      "count": 9885,
+      "file": "grammar/collision.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "03ef9e0d353196cc34da98a9be453cbeb59201e3705ed8914e5172ba88a2d906"
+    },
+    {
+      "count": 68,
+      "file": "grammar/conversation.tsv",
+      "group": "other",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "b7c645198772d7ea0baf4ff66db29e269b641c28c7f1350ace2bca9c968534a6"
+    },
+    {
+      "count": 1440,
+      "file": "grammar/counterex.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "111c839dfcf8e917529b7ac92510436d40bfaa38f581280e8ccfcd32011203bd"
+    },
+    {
+      "count": 14976,
+      "file": "grammar/dialog.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "0c6da818e7badf2a9ecfd14be6078d96bf7bb2ceccd119f8bff9c46f9ed558de"
+    },
+    {
+      "count": 7141,
+      "file": "grammar/dialogextra.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "f673de2aeba6f8435ebe1d0b135acee06669c4161746d1e9136124dc02e8c7ef"
+    },
+    {
+      "count": 2675,
+      "file": "grammar/grammarcases.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "4881d1553aaa550c1adfd9ad8643a48a71fa3a0a5482dc27313b4a4de983d815"
+    },
+    {
+      "count": 19927,
+      "file": "grammar/gramold.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "48793b56d87170c9637b139339d7daa352d6a6ed9fc6fc309465205c6a7e1b88"
+    },
+    {
+      "count": 1162,
+      "file": "grammar/guards.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "ebe5a3e804ab25d2b8ab50d962fa1b13b72a7b17d3a6572d6dc627805b45da17"
+    },
+    {
+      "count": 3577,
+      "file": "grammar/honors.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "reading": "0x1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "spelling": "0x1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "sha256": "0c88e823a6524d48ae1a9823045ef9e2a23798285d70582cdf7849e5c6fadcd1"
+    },
+    {
+      "count": 294,
+      "file": "grammar/idiom.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "28407f47a047b9322ef6920bb7dee4382ae2635919f342940e446ccd21a6c69d"
+    },
+    {
+      "count": 150,
+      "file": "grammar/jaguard.tsv",
+      "group": "other",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "fe4bde0f5890226e81d991e0ec8f38a82158dc1b27e1e4b90b0a6ef5942bf21a"
+    },
+    {
+      "count": 2846,
+      "file": "grammar/misc.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "812e6d3d55eff78286826393102966af27d7677187555cb1cfe3019e3f724328"
+    },
+    {
+      "count": 23445,
+      "file": "grammar/numfull.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "162a57d0b403e6ea2d52e1b87df346a3fcb61ce67112b4f83289528b48643b64"
+    },
+    {
+      "count": 545,
+      "file": "grammar/numguard.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "2be692e39a78efe07b9c52cbe4a2ba9b9a5d3e991c710e4f2487b54b2a33a8f1"
+    },
+    {
+      "count": 5232,
+      "file": "grammar/omit.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x100000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000000000000100000000000000",
+          "reading": "0x100000100000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000000000000100000600000000",
+          "spelling": "0x100000100000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000000000000100000600000000"
+        }
+      },
+      "sha256": "12b50f6f312d5f681b324723e2abbf65186d58924e26868463958d07cdcdcdf3"
+    },
+    {
+      "count": 9579,
+      "file": "grammar/paircases.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x40000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000800000000000000000000800000000000000000000000000000000400000000010000000000000000000000000000000000000000000000000000000020000000000",
+          "spelling": "0x40000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000800000000000000000000800000000000000000000000000000000400000000010000000000000000000000000000000000000000000000000000000020000000000"
+        }
+      },
+      "sha256": "44f7097f64542cfc4f2e76e88597b513405e11b8f4f9b0e945ec4f5015f31812"
+    },
+    {
+      "count": 9547,
+      "file": "grammar/paircases2.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x40000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000800000000000000000000800000000000000000000000000000000400000000010000000000000000000000000000000000000000000000000000000020000000000",
+          "spelling": "0x40000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000800000000000000000000800000000000000000000000000000000400000000010000000000000000000000000000000000000000000000000000000020000000000"
+        }
+      },
+      "sha256": "8767ffd57365b3d98782de7733eba872440e6c56f5d9fe51250dc35c672357d0"
+    },
+    {
+      "count": 10127,
+      "file": "grammar/pairdev.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x40000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000800000000000000000000800000000000000000000000000000000400000000010000000000000000000000000000000000000000000000000000000020000000000",
+          "spelling": "0x40000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000800000000000000000000800000000000000000000000000000000400000000010000000000000000000000000000000000000000000000000000000020000000000"
+        }
+      },
+      "sha256": "149530e3d2efc0578edb5cf90ff6f23f0bb95b71c380d9f402a5438ef22c75ff"
+    },
+    {
+      "count": 28832,
+      "file": "grammar/pairomit.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x60000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000105000000000400000000000000021000006900000000000000480000000010000000040000000000000000000000000000000000000000000000000040000000",
+          "spelling": "0x60000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000105000000000400000000000000021000006900000000000000480000000010000000040000000000000000000000000000000000000000000000000040000000"
+        }
+      },
+      "sha256": "9d1b20cd60619e63ce52b9f7ef3a8996427178b819926b7f64b46b7e4b233aec"
+    },
+    {
+      "count": 7481,
+      "file": "grammar/polite.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "e9ed65ac1ddceeac7e2faa8ba7a4c4a2f043dd30c2f2d1ab3afe1a8013fe338b"
+    },
+    {
+      "count": 15352,
+      "file": "grammar/presence.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "77a5f9755809faf2b55c9cdcb028548a626c8f2ec05288362ee018460b3fb575"
+    },
+    {
+      "count": 3764,
+      "file": "grammar/reply.tsv",
+      "group": "other",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x1000000000000000",
+          "spelling": "0x1000000000000000"
+        }
+      },
+      "sha256": "0d6811d0c16a7c548257a3611153f3fdcaf6c3a2ea9a466de9a2a9e522e073c2"
+    },
+    {
+      "count": 1283,
+      "file": "grammar/replyguard.tsv",
+      "group": "other",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x4000",
+          "spelling": "0x4000"
+        }
+      },
+      "sha256": "2ea465850bcaeedb95d37871aa433d3dfb79a7dca46eb5b60c733d88227ef161"
+    },
+    {
+      "count": 862,
+      "file": "grammar/requests.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "e85a867b6f1f41ad3144c442aecc7c95ef309545668916a8f93c4d05a35c65b8"
+    },
+    {
+      "count": 116,
+      "file": "grammar/smoke.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "340465303e07a39bcb5517eecc7bf3b858000bb7beb1f7af3d13778e1adfd2b7"
+    },
+    {
+      "count": 10113,
+      "file": "grammar/spoken.tsv",
+      "group": "derived",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "0fcbdb133b11acac12dad60bc9d8bca1bfe0dac4a6e2c5831d37bf4a1974b873"
+    },
+    {
+      "count": 5422,
+      "file": "grammar/travel.tsv",
+      "group": "grammar",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "f9bf45d75a05472638549d4f723a16adc5bd9ba61bd26815e2a076b9bd9310df"
+    },
+    {
+      "count": 64,
+      "file": "quality/follow138.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "3100f96d66efc28154291eddfe1686a490a69fdae0630ef4b6c8a0e5cc9e1bb6"
+    },
+    {
+      "count": 1037,
+      "file": "quality/grammar138_dialogcheck.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "3c3db118a13859828cfee4b7f13c5cd269289570e7f0d6da299ad46f3c7410b5"
+    },
+    {
+      "count": 139,
+      "file": "quality/grammar138_gear.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "8408f1e2853c42d73e9c155e7c2b84419efec3a5efb6766b1fbd06300d544f99"
+    },
+    {
+      "count": 126,
+      "file": "quality/grammar138_power.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "a66079805a1e4d8ad51a8e9e2306e16bfd711712570b87fc8e6836fd22d8b830"
+    },
+    {
+      "count": 224,
+      "file": "quality/grammar138_units.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "82ba182ddbd33059092ae0c65261657591971b568d14cb243b8befc557452e32"
+    },
+    {
+      "count": 184,
+      "file": "quality/grammar138.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "732b9e7842dd2814094067db161b2da420263160ec3daf5e139b9a68309cfac8"
+    },
+    {
+      "count": 70,
+      "file": "quality/lex138_devices.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "df8908411563bac6d7d035887351364b5b38b999c9392cb15bbfc15b75509956"
+    },
+    {
+      "count": 53,
+      "file": "quality/lex138_guards.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "bf44dac44b1d27e1d38e6381b8984cdc6080165cb835935c06157ae03f03bc54"
+    },
+    {
+      "count": 128,
+      "file": "quality/lex138_repeats.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "0d6daad575c41dbad660b23909a8122fd8bd661b4c7d1499ed3efb71493d538b"
+    },
+    {
+      "count": 2265,
+      "file": "quality/lex138_words.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x9fe010c000000000000000000000000000000000000000000c0000040630300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "reading": "0x9fe010c000000000000000000000000000000000000000000c0000040630300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "spelling": "0x1fe010c000000000000000000000000000000000000000000c0000040630300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "sha256": "b21d91b93bdca8daa6b0463bb88a458117b8d9aa5167cdbecdad093496da17aa"
+    },
+    {
+      "count": 133,
+      "file": "quality/lex138.tsv",
+      "group": "dev",
+      "masks": {
+        "long138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "senses138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        },
+        "short138": {
+          "cross": "0x0",
+          "reading": "0x0",
+          "spelling": "0x0"
+        }
+      },
+      "sha256": "4dac4cbb067a477edb561e91677d0a2e1aa4511adeb96f2a9f7e16f4593f4736"
+    }
+  ]
+}

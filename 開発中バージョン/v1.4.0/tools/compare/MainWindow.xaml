@@ -1,0 +1,180 @@
+<Window x:Class="Addy.Compare.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="変換比較 | Addy IME" Icon="icon.png"
+        Width="964" Height="718" MinWidth="706" MinHeight="498"
+        WindowStartupLocation="CenterScreen" Background="#F4F7FA" Foreground="#12283B"
+        FontFamily="Yu Gothic UI, Meiryo" FontSize="14" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display" Language="ja-JP" PreviewKeyDown="OnShortcut">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Muted" Color="#556A7A"/>
+        <SolidColorBrush x:Key="Accent" Color="#006E60"/>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#E7EEF5"/>
+            <Setter Property="Foreground" Value="#234864"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,8,4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}" CornerRadius="6"
+                                BorderThickness="1" BorderBrush="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.83"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.64"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#168CF5"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Surface" Property="Opacity" Value="0.58"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Answer" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="22"/>
+            <Setter Property="Foreground" Value="#12283B"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="-2,6,0,0"/>
+        </Style>
+        <DataTemplate x:Key="Clause">
+            <Border BorderBrush="#E5EBF0" BorderThickness="0,1,0,0" Padding="0,10,0,12">
+                <StackPanel>
+                    <TextBlock Text="{Binding Reading}" FontSize="13" Foreground="{StaticResource Muted}"
+                               TextWrapping="Wrap"/>
+                    <ItemsControl ItemsSource="{Binding Choices}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Text}" FontSize="15" Margin="0,3,15,1"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="#3F5567"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsFirst}" Value="True">
+                                                    <Setter Property="FontWeight" Value="Bold"/>
+                                                    <Setter Property="Foreground" Value="#173953"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Marked}" Value="True">
+                                                    <Setter Property="Background" Value="#FFE6A6"/>
+                                                    <Setter Property="ToolTip" Value="第1候補か文節の区切りが違う箇所です"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+    <Grid Background="#F4F7FA">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition/>
+        </Grid.RowDefinitions>
+        <Border Background="White" Padding="26,13" BorderThickness="0,0,0,1" BorderBrush="#DFE6ED">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}"
+                           Text="Addy単独　・　個人辞書と学習履歴は不使用"/>
+                <Image DockPanel.Dock="Left" Source="icon.png" Width="32" Height="32" Margin="0,0,12,0"/>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Addy IME" FontFamily="Segoe UI" FontSize="20" FontWeight="SemiBold"
+                               VerticalAlignment="Center"/>
+                    <Border Width="1" Background="#CDD9E2" Margin="16,5"/>
+                    <TextBlock Text="変換比較" FontSize="17" FontWeight="Bold" VerticalAlignment="Center"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <StackPanel Grid.Row="1" Margin="26,20,26,0">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="Ctrl + L で読みを選択" Foreground="{StaticResource Muted}"
+                           FontSize="12" VerticalAlignment="Bottom"/>
+                <TextBlock Text="ひらがな・カタカナ・ローマ字のいずれかで入力" FontSize="14" FontWeight="SemiBold"/>
+            </DockPanel>
+            <Grid Margin="0,8,0,11">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Border Background="White" CornerRadius="7" BorderBrush="#86A8BB" BorderThickness="1">
+                    <TextBox x:Name="Reading" FontSize="19" Padding="11,9" BorderThickness="0"
+                             Background="Transparent" Foreground="#142D41" MinHeight="46"
+                             VerticalContentAlignment="Center" TextChanged="OnChanged"
+                             AutomationProperties.Name="変換する読み" SpellCheck.IsEnabled="False"/>
+                </Border>
+                <Button x:Name="Submit" Grid.Column="1" Content="変換する" IsDefault="True" Click="OnSubmit"
+                        FontSize="16" Foreground="White" Background="{StaticResource Accent}" Padding="27,9" Margin="10,0,0,0"/>
+            </Grid>
+            <WrapPanel x:Name="Examples">
+                <TextBlock Text="入力例" Margin="0,5,12,0" Foreground="{StaticResource Muted}"/>
+                <Button Content="短い会話" Tag="れんらくない" Click="OnExample"/>
+                <Button Content="橋と箸" Tag="きのはしをわたってはしをかった" Click="OnExample"/>
+                <Button Content="人数" Tag="ふたりはいれる" Click="OnExample"/>
+                <Button Content="市民プール" Tag="しみんぷーるはきゅうかんび" Click="OnExample"/>
+                <Button Content="ローマ字" Tag="sihutowoosu" Click="OnExample"/>
+            </WrapPanel>
+            <DockPanel Margin="0,12,0,11">
+                <CheckBox DockPanel.Dock="Right" x:Name="ShowAll" VerticalAlignment="Center"
+                          Content="候補を9件まで表示" FontSize="13" Margin="16,0,0,0"
+                          Foreground="#315169" Checked="OnLimitChanged" Unchecked="OnLimitChanged"/>
+                <TextBlock x:Name="Status" Foreground="{StaticResource Muted}"
+                           AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" MaxHeight="46"
+                           TextTrimming="CharacterEllipsis" FontSize="14"/>
+            </DockPanel>
+        </StackPanel>
+        <ScrollViewer Grid.Row="2" x:Name="Viewer" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled" Padding="26,0,26,20">
+            <Grid x:Name="Results">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Background="White" BorderBrush="#DCE4EB" BorderThickness="1" CornerRadius="10" Padding="20,17,20,8">
+                    <StackPanel>
+                        <TextBlock Text="v1.3.7" Foreground="#536B80" FontFamily="Segoe UI"
+                                   FontWeight="SemiBold" FontSize="16"/>
+                        <TextBox x:Name="Before" Style="{StaticResource Answer}" AutomationProperties.Name="v1.3.7 の第1候補"/>
+                        <TextBlock Text="文節ごとの候補" Margin="0,21,0,9" Foreground="{StaticResource Muted}" FontWeight="SemiBold"/>
+                        <ItemsControl x:Name="OldList" ItemTemplate="{StaticResource Clause}"/>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Background="White" BorderBrush="#7ABEB1" BorderThickness="1" CornerRadius="10" Padding="20,17,20,8">
+                    <StackPanel>
+                        <TextBlock Text="v1.3.8" Foreground="{StaticResource Accent}" FontFamily="Segoe UI"
+                                   FontWeight="SemiBold" FontSize="16"/>
+                        <TextBox x:Name="After" Style="{StaticResource Answer}" Foreground="{StaticResource Accent}"
+                                 AutomationProperties.Name="v1.3.8 の第1候補"/>
+                        <TextBlock Text="文節ごとの候補" Margin="0,21,0,9" Foreground="{StaticResource Muted}" FontWeight="SemiBold"/>
+                        <ItemsControl x:Name="NewList" ItemTemplate="{StaticResource Clause}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</Window>

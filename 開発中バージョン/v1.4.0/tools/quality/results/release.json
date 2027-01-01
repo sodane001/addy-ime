@@ -1,0 +1,93 @@
+{
+  "version": "1.4.0",
+  "files": {
+    "bin/addy_ctx.bin": {
+      "bytes": 10966576,
+      "sha256": "d0600a052428be89d458dc5ff3c1da072b0c2f30c1c60f6a1825fcdb6bc63dfb"
+    },
+    "bin/addy_cues.bin": {
+      "bytes": 9567762,
+      "sha256": "f9fb09a37f8782082c4fab65414541d360a32d26f7aa53a4c3dcdb96baa1bac6"
+    },
+    "bin/addy_dict.bin": {
+      "bytes": 173228142,
+      "sha256": "e2dafb4c9e6ccae0f16217754eb8ff86f596e6a8d04da0efb8eb77744ef40adc"
+    },
+    "bin/addy_en.bin": {
+      "bytes": 61987069,
+      "sha256": "ddae761d590f669ee9de8e9682e902db4bc20c4ff061be5c8c780734a7fe9a2b"
+    },
+    "bin/addy_examples.bin": {
+      "bytes": 11064408,
+      "sha256": "966abbd6515394594549057efcc040ae75ba574aeea56d81c0b28ad4504f0f30"
+    },
+    "bin/addy_extra.bin": {
+      "bytes": 110056754,
+      "sha256": "4be3d4e55bc1610af0c7d4d484838a1df80a41d71e2868f7fc394e323c2b5984"
+    },
+    "bin/addy_glyph.bin": {
+      "bytes": 7223444,
+      "sha256": "2069d50e18d5ff11ac10f92e2c6a41f755cc91eae9cee6119aae09fc61cded32"
+    },
+    "bin/addy_lm.bin": {
+      "bytes": 1332512,
+      "sha256": "6d0afea8224b13fdef8f30b1a02b421cd5cfa65229a65ee4fb900ccfbd760f6d"
+    },
+    "bin/addy_net.bin": {
+      "bytes": 47990314,
+      "sha256": "7d45996c9e772a011f218f682ffd7b785e1c4fa53ca446d4ad570136c4b42abf"
+    },
+    "bin/addy_semantic.bin": {
+      "bytes": 42110306,
+      "sha256": "a356a17511a559094dc32547fecbe0becbcb96c11cb9e34025b634d77feb4b3c"
+    },
+    "bin/addy_short.bin": {
+      "bytes": 11823904,
+      "sha256": "a58fd169c5ff21d30887b676536ebe4f15fdfa8ff38d2ca87048f9d0445ebe03"
+    },
+    "bin/addy_span.bin": {
+      "bytes": 26430736,
+      "sha256": "893517427f28896d6d7d1c19060e9a1387eb3f4af2cd7687493e4b4814505fe8"
+    },
+    "bin/addy_stat.bin": {
+      "bytes": 56350028,
+      "sha256": "139621a7af480091ce410cabd368ae6c56c2bd3beb2535912900f73c528dbbe4"
+    },
+    "bin/addy_use.bin": {
+      "bytes": 149611856,
+      "sha256": "029d8ae562202a75a072e0be798ec4bbac16a87b0cafa24c1b927728ac86c343"
+    },
+    "bin/AddyIME.App.exe": {
+      "bytes": 682681,
+      "sha256": "67f03c05b9795d339c12ccc118c8d372d99cacc74469a6df2548cec291854d5e"
+    },
+    "bin/AddyIME.dll": {
+      "bytes": 21441536,
+      "sha256": "ed2bb3cdb8ad0d230dd3db2f0344944c4ec6c9f9761c6dbc75f8993ab687d4f4"
+    },
+    "bin/AddyIME.Engine.exe": {
+      "bytes": 21292544,
+      "sha256": "75a520aabd03ca8d875aa0974159601719a9b7e878a4cf6ee98dce8218a33b8b"
+    },
+    "bin/AddyIME32.dll": {
+      "bytes": 16737280,
+      "sha256": "23e878c45a60845ab4c37706d1d444d8c862e0eabe6a87fe3d4715588b3d6846"
+    },
+    "bin/TERMS.txt": {
+      "bytes": 5439,
+      "sha256": "f26302e705573d253e8fb107d0e42d3ecb3a6c1ec6f7cbf691f8117acb5aff71"
+    },
+    "bin/THIRD_PARTY.txt": {
+      "bytes": 12807,
+      "sha256": "516732b84a021ac5d84f7b084f1df5984340fd7d17914faadc449b08baf25ceb"
+    },
+    "installer/AddyIME_Setup_v1.4.0.exe": {
+      "bytes": 268558061,
+      "sha256": "eefe25a0d5b041951c07da73338d376d0c231134eac1fe1e18dddd4f17bb01ec"
+    },
+    "installer/AddyIME_Setup_v1.4.0.exe.sha256": {
+      "bytes": 92,
+      "sha256": "5f551739e275d5c05ee66b57ae0b66a24af58218af8beb363257ef70777370cc"
+    }
+  }
+}

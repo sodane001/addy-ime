@@ -1,0 +1,91 @@
+<Window x:Class="AddyIME.App.QuickAddWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Addy IME - クイック語句追加"
+        Width="480"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Topmost="True"
+        Background="{DynamicResource AddyBgBrush}"
+        FontFamily="Yu Gothic UI, Meiryo UI, Segoe UI"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Border Margin="16" Background="{DynamicResource AddyCardBrush}" BorderBrush="{DynamicResource AddyBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="22">
+        <StackPanel>
+            <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Image Source="pack://application:,,,/Assets/addy_icon.png" Width="36" Height="36" Margin="0,0,12,0" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="クイック語句追加" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource AddySlateBrush}" />
+                    <TextBlock Text="追加した語句は直後から最優先候補に表示されます" FontSize="12" Foreground="{DynamicResource AddyMutedBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Grid>
+
+            <Border x:Name="MisconvBanner" Visibility="Collapsed" Background="{DynamicResource AddyBannerBgBrush}" BorderBrush="{DynamicResource AddyBannerBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,14">
+                <DockPanel>
+                    <TextBlock Text="直前の変換:" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AddyBannerTitleBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <TextBlock x:Name="MisconvText" FontSize="12.5" Foreground="{DynamicResource AddySlateBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+            </Border>
+
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="日本語の読み（ひらがな）" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,6" />
+                    <TextBox x:Name="ReadingBox" Style="{StaticResource ModernTextBoxStyle}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="入力キー（例: addy, gh）" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,6" />
+                    <TextBox x:Name="InputKeyBox" Style="{StaticResource ModernTextBoxStyle}" />
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="追加する正しい語句（単語）" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,6" />
+            <TextBox x:Name="SurfaceBox" Style="{StaticResource ModernTextBoxStyle}" Margin="0,0,0,14" />
+
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="150" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="品詞・カテゴリ" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,6" />
+                    <ComboBox x:Name="PosCombo" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0">
+                        <ComboBoxItem Content="固有名詞" />
+                        <ComboBoxItem Content="名詞" />
+                        <ComboBoxItem Content="人名" />
+                        <ComboBoxItem Content="専門用語" />
+                        <ComboBoxItem Content="短縮よみ" />
+                        <ComboBoxItem Content="記号・顔文字" />
+                        <ComboBoxItem Content="その他" />
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="フォルダ（選択または新規入力）" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,6" />
+                    <ComboBox x:Name="FolderCombo" IsEditable="True" Height="36" FontSize="13" VerticalContentAlignment="Center" />
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="メモ（任意）" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AddySlateBrush}" Margin="0,0,0,6" />
+            <TextBox x:Name="MemoBox" Style="{StaticResource ModernTextBoxStyle}" Margin="0,0,0,18" />
+
+            <TextBlock x:Name="StatusText" Visibility="Collapsed" FontSize="12" Foreground="#EF4444" Margin="0,0,0,12" />
+
+            <DockPanel LastChildFill="False">
+                <Button Content="設定・辞書管理" Style="{StaticResource SecondaryButtonStyle}" DockPanel.Dock="Left" Click="OpenSettings_Click" />
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                    <Button Content="キャンセル (Esc)" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="Cancel_Click" />
+                    <Button Content="語句を追加 (Enter)" Style="{StaticResource GreenButtonStyle}" Click="Save_Click" />
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
+    </Border>
+</Window>

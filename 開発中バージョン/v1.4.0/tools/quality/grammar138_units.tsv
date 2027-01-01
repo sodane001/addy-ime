@@ -1,0 +1,224 @@
+ichibitto	いちびっと	一ビット || 1ビット	bit
+ichibittonoseisuu	いちびっとのせいすう	一ビットの整数 || 1ビットの整数	bit
+ichibittonode-ta	いちびっとのでーた	一ビットのデータ || 1ビットのデータ	bit
+ichibittozutsu	いちびっとずつ	一ビットずつ || 1ビットずつ	bit
+ichibaito	いちばいと	一バイト || 1バイト	byte
+ichibaitonomoji	いちばいとのもじ	一バイトの文字 || 1バイトの文字	byte
+hedda-haichibaito	へっだーはいちばいと	ヘッダーは一バイト || ヘッダーは1バイト	byte
+hitomojihaichibaitodesu	ひともじはいちばいとです	一文字は一バイトです || 一文字は1バイトです	byte
+ichikirobaito	いちきろばいと	一キロバイト || 1キロバイト	KB
+ichimegabaitonofairu	いちめがばいとのふぁいる	一メガバイトのファイル || 1メガバイトのファイル	MB
+youryouhaichigigabaito	ようりょうはいちぎがばいと	容量は一ギガバイト || 容量は1ギガバイト	GB
+ichikirobitto	いちきろびっと	一キロビット || 1キロビット	kb
+maibyouichimegabitto	まいびょういちめがびっと	毎秒一メガビット || 毎秒1メガビット	mb
+ichigigabittonokaisenn	いちぎがびっとのかいせん	一ギガビットの回線 || 1ギガビットの回線	gb
+ichiterabaito	いちてらばいと	一テラバイト || 1テラバイト	TB
+ichibittonokasanki	いちびっとのかさんき	一ビットの加算器 || 1ビットの加算器	bit
+nibitto	にびっと	二ビット || 2ビット	bit
+nibittonoseisuu	にびっとのせいすう	二ビットの整数 || 2ビットの整数	bit
+nibittonode-ta	にびっとのでーた	二ビットのデータ || 2ビットのデータ	bit
+nibittozutsu	にびっとずつ	二ビットずつ || 2ビットずつ	bit
+nibaito	にばいと	二バイト || 2バイト	byte
+nibaitonomoji	にばいとのもじ	二バイトの文字 || 2バイトの文字	byte
+hedda-hanibaito	へっだーはにばいと	ヘッダーは二バイト || ヘッダーは2バイト	byte
+hitomojihanibaitodesu	ひともじはにばいとです	一文字は二バイトです || 一文字は2バイトです	byte
+nikirobaito	にきろばいと	二キロバイト || 2キロバイト	KB
+nimegabaitonofairu	にめがばいとのふぁいる	二メガバイトのファイル || 2メガバイトのファイル	MB
+youryouhanigigabaito	ようりょうはにぎがばいと	容量は二ギガバイト || 容量は2ギガバイト	GB
+nikirobitto	にきろびっと	二キロビット || 2キロビット	kb
+maibyounimegabitto	まいびょうにめがびっと	毎秒二メガビット || 毎秒2メガビット	mb
+nigigabittonokaisenn	にぎがびっとのかいせん	二ギガビットの回線 || 2ギガビットの回線	gb
+niterabaito	にてらばいと	二テラバイト || 2テラバイト	TB
+nibittonokasanki	にびっとのかさんき	二ビットの加算器 || 2ビットの加算器	bit
+de-taryouwonibaitosuru	でーたりょうをにばいとする	データ量を二倍とする || データ量を2倍とする	factor
+de-taryouwonibaitonaru	でーたりょうをにばいとなる	データ量を二倍となる || データ量を2倍となる	factor
+de-taryouwonibaitokangaeru	でーたりょうをにばいとかんがえる	データ量を二倍と考える || データ量を2倍と考える	factor
+de-taryouwonibaitoshiteatsukau	でーたりょうをにばいとしてあつかう	データ量を二倍として扱う || データ量を2倍として扱う	factor
+yonbitto	よんびっと	四ビット || 4ビット	bit
+yonbittonoseisuu	よんびっとのせいすう	四ビットの整数 || 4ビットの整数	bit
+yonbittonode-ta	よんびっとのでーた	四ビットのデータ || 4ビットのデータ	bit
+yonbittozutsu	よんびっとずつ	四ビットずつ || 4ビットずつ	bit
+yonbaito	よんばいと	四バイト || 4バイト	byte
+yonbaitonomoji	よんばいとのもじ	四バイトの文字 || 4バイトの文字	byte
+hedda-hayonbaito	へっだーはよんばいと	ヘッダーは四バイト || ヘッダーは4バイト	byte
+hitomojihayonbaitodesu	ひともじはよんばいとです	一文字は四バイトです || 一文字は4バイトです	byte
+yonkirobaito	よんきろばいと	四キロバイト || 4キロバイト	KB
+yonmegabaitonofairu	よんめがばいとのふぁいる	四メガバイトのファイル || 4メガバイトのファイル	MB
+youryouhayongigabaito	ようりょうはよんぎがばいと	容量は四ギガバイト || 容量は4ギガバイト	GB
+yonkirobitto	よんきろびっと	四キロビット || 4キロビット	kb
+maibyouyonmegabitto	まいびょうよんめがびっと	毎秒四メガビット || 毎秒4メガビット	mb
+yongigabittonokaisenn	よんぎがびっとのかいせん	四ギガビットの回線 || 4ギガビットの回線	gb
+yonterabaito	よんてらばいと	四テラバイト || 4テラバイト	TB
+yonbittonokasanki	よんびっとのかさんき	四ビットの加算器 || 4ビットの加算器	bit
+de-taryouwoyonbaitosuru	でーたりょうをよんばいとする	データ量を四倍とする || データ量を4倍とする	factor
+de-taryouwoyonbaitonaru	でーたりょうをよんばいとなる	データ量を四倍となる || データ量を4倍となる	factor
+de-taryouwoyonbaitokangaeru	でーたりょうをよんばいとかんがえる	データ量を四倍と考える || データ量を4倍と考える	factor
+de-taryouwoyonbaitoshiteatsukau	でーたりょうをよんばいとしてあつかう	データ量を四倍として扱う || データ量を4倍として扱う	factor
+gobitto	ごびっと	五ビット || 5ビット	bit
+gobittonoseisuu	ごびっとのせいすう	五ビットの整数 || 5ビットの整数	bit
+gobittonode-ta	ごびっとのでーた	五ビットのデータ || 5ビットのデータ	bit
+gobittozutsu	ごびっとずつ	五ビットずつ || 5ビットずつ	bit
+gobaito	ごばいと	五バイト || 5バイト	byte
+gobaitonomoji	ごばいとのもじ	五バイトの文字 || 5バイトの文字	byte
+hedda-hagobaito	へっだーはごばいと	ヘッダーは五バイト || ヘッダーは5バイト	byte
+hitomojihagobaitodesu	ひともじはごばいとです	一文字は五バイトです || 一文字は5バイトです	byte
+gokirobaito	ごきろばいと	五キロバイト || 5キロバイト	KB
+gomegabaitonofairu	ごめがばいとのふぁいる	五メガバイトのファイル || 5メガバイトのファイル	MB
+youryouhagogigabaito	ようりょうはごぎがばいと	容量は五ギガバイト || 容量は5ギガバイト	GB
+gokirobitto	ごきろびっと	五キロビット || 5キロビット	kb
+maibyougomegabitto	まいびょうごめがびっと	毎秒五メガビット || 毎秒5メガビット	mb
+gogigabittonokaisenn	ごぎがびっとのかいせん	五ギガビットの回線 || 5ギガビットの回線	gb
+goterabaito	ごてらばいと	五テラバイト || 5テラバイト	TB
+gobittonokasanki	ごびっとのかさんき	五ビットの加算器 || 5ビットの加算器	bit
+de-taryouwogobaitosuru	でーたりょうをごばいとする	データ量を五倍とする || データ量を5倍とする	factor
+de-taryouwogobaitonaru	でーたりょうをごばいとなる	データ量を五倍となる || データ量を5倍となる	factor
+de-taryouwogobaitokangaeru	でーたりょうをごばいとかんがえる	データ量を五倍と考える || データ量を5倍と考える	factor
+de-taryouwogobaitoshiteatsukau	でーたりょうをごばいとしてあつかう	データ量を五倍として扱う || データ量を5倍として扱う	factor
+hachibitto	はちびっと	八ビット || 8ビット	bit
+hachibittonoseisuu	はちびっとのせいすう	八ビットの整数 || 8ビットの整数	bit
+hachibittonode-ta	はちびっとのでーた	八ビットのデータ || 8ビットのデータ	bit
+hachibittozutsu	はちびっとずつ	八ビットずつ || 8ビットずつ	bit
+hachibaito	はちばいと	八バイト || 8バイト	byte
+hachibaitonomoji	はちばいとのもじ	八バイトの文字 || 8バイトの文字	byte
+hedda-hahachibaito	へっだーははちばいと	ヘッダーは八バイト || ヘッダーは8バイト	byte
+hitomojihahachibaitodesu	ひともじははちばいとです	一文字は八バイトです || 一文字は8バイトです	byte
+hachikirobaito	はちきろばいと	八キロバイト || 8キロバイト	KB
+hachimegabaitonofairu	はちめがばいとのふぁいる	八メガバイトのファイル || 8メガバイトのファイル	MB
+youryouhahachigigabaito	ようりょうははちぎがばいと	容量は八ギガバイト || 容量は8ギガバイト	GB
+hachikirobitto	はちきろびっと	八キロビット || 8キロビット	kb
+maibyouhachimegabitto	まいびょうはちめがびっと	毎秒八メガビット || 毎秒8メガビット	mb
+hachigigabittonokaisenn	はちぎがびっとのかいせん	八ギガビットの回線 || 8ギガビットの回線	gb
+hachiterabaito	はちてらばいと	八テラバイト || 8テラバイト	TB
+hachibittonokasanki	はちびっとのかさんき	八ビットの加算器 || 8ビットの加算器	bit
+de-taryouwohachibaitosuru	でーたりょうをはちばいとする	データ量を八倍とする || データ量を8倍とする	factor
+de-taryouwohachibaitonaru	でーたりょうをはちばいとなる	データ量を八倍となる || データ量を8倍となる	factor
+de-taryouwohachibaitokangaeru	でーたりょうをはちばいとかんがえる	データ量を八倍と考える || データ量を8倍と考える	factor
+de-taryouwohachibaitoshiteatsukau	でーたりょうをはちばいとしてあつかう	データ量を八倍として扱う || データ量を8倍として扱う	factor
+juurokubitto	じゅうろくびっと	十六ビット || 16ビット	bit
+juurokubittonoseisuu	じゅうろくびっとのせいすう	十六ビットの整数 || 16ビットの整数	bit
+juurokubittonode-ta	じゅうろくびっとのでーた	十六ビットのデータ || 16ビットのデータ	bit
+juurokubittozutsu	じゅうろくびっとずつ	十六ビットずつ || 16ビットずつ	bit
+juurokubaito	じゅうろくばいと	十六バイト || 16バイト	byte
+juurokubaitonomoji	じゅうろくばいとのもじ	十六バイトの文字 || 16バイトの文字	byte
+hedda-hajuurokubaito	へっだーはじゅうろくばいと	ヘッダーは十六バイト || ヘッダーは16バイト	byte
+hitomojihajuurokubaitodesu	ひともじはじゅうろくばいとです	一文字は十六バイトです || 一文字は16バイトです	byte
+juurokukirobaito	じゅうろくきろばいと	十六キロバイト || 16キロバイト	KB
+juurokumegabaitonofairu	じゅうろくめがばいとのふぁいる	十六メガバイトのファイル || 16メガバイトのファイル	MB
+youryouhajuurokugigabaito	ようりょうはじゅうろくぎがばいと	容量は十六ギガバイト || 容量は16ギガバイト	GB
+juurokukirobitto	じゅうろくきろびっと	十六キロビット || 16キロビット	kb
+maibyoujuurokumegabitto	まいびょうじゅうろくめがびっと	毎秒十六メガビット || 毎秒16メガビット	mb
+juurokugigabittonokaisenn	じゅうろくぎがびっとのかいせん	十六ギガビットの回線 || 16ギガビットの回線	gb
+juurokuterabaito	じゅうろくてらばいと	十六テラバイト || 16テラバイト	TB
+juurokubittonokasanki	じゅうろくびっとのかさんき	十六ビットの加算器 || 16ビットの加算器	bit
+sanjuunibitto	さんじゅうにびっと	三十二ビット || 32ビット	bit
+sanjuunibittonoseisuu	さんじゅうにびっとのせいすう	三十二ビットの整数 || 32ビットの整数	bit
+sanjuunibittonode-ta	さんじゅうにびっとのでーた	三十二ビットのデータ || 32ビットのデータ	bit
+sanjuunibittozutsu	さんじゅうにびっとずつ	三十二ビットずつ || 32ビットずつ	bit
+sanjuunibaito	さんじゅうにばいと	三十二バイト || 32バイト	byte
+sanjuunibaitonomoji	さんじゅうにばいとのもじ	三十二バイトの文字 || 32バイトの文字	byte
+hedda-hasanjuunibaito	へっだーはさんじゅうにばいと	ヘッダーは三十二バイト || ヘッダーは32バイト	byte
+hitomojihasanjuunibaitodesu	ひともじはさんじゅうにばいとです	一文字は三十二バイトです || 一文字は32バイトです	byte
+sanjuunikirobaito	さんじゅうにきろばいと	三十二キロバイト || 32キロバイト	KB
+sanjuunimegabaitonofairu	さんじゅうにめがばいとのふぁいる	三十二メガバイトのファイル || 32メガバイトのファイル	MB
+youryouhasanjuunigigabaito	ようりょうはさんじゅうにぎがばいと	容量は三十二ギガバイト || 容量は32ギガバイト	GB
+sanjuunikirobitto	さんじゅうにきろびっと	三十二キロビット || 32キロビット	kb
+maibyousanjuunimegabitto	まいびょうさんじゅうにめがびっと	毎秒三十二メガビット || 毎秒32メガビット	mb
+sanjuunigigabittonokaisenn	さんじゅうにぎがびっとのかいせん	三十二ギガビットの回線 || 32ギガビットの回線	gb
+rokujuuyonbitto	ろくじゅうよんびっと	六十四ビット || 64ビット	bit
+rokujuuyonbittonoseisuu	ろくじゅうよんびっとのせいすう	六十四ビットの整数 || 64ビットの整数	bit
+rokujuuyonbittonode-ta	ろくじゅうよんびっとのでーた	六十四ビットのデータ || 64ビットのデータ	bit
+rokujuuyonbittozutsu	ろくじゅうよんびっとずつ	六十四ビットずつ || 64ビットずつ	bit
+rokujuuyonbaito	ろくじゅうよんばいと	六十四バイト || 64バイト	byte
+rokujuuyonbaitonomoji	ろくじゅうよんばいとのもじ	六十四バイトの文字 || 64バイトの文字	byte
+hedda-harokujuuyonbaito	へっだーはろくじゅうよんばいと	ヘッダーは六十四バイト || ヘッダーは64バイト	byte
+hitomojiharokujuuyonbaitodesu	ひともじはろくじゅうよんばいとです	一文字は六十四バイトです || 一文字は64バイトです	byte
+rokujuuyonkirobaito	ろくじゅうよんきろばいと	六十四キロバイト || 64キロバイト	KB
+rokujuuyonmegabaitonofairu	ろくじゅうよんめがばいとのふぁいる	六十四メガバイトのファイル || 64メガバイトのファイル	MB
+youryouharokujuuyongigabaito	ようりょうはろくじゅうよんぎがばいと	容量は六十四ギガバイト || 容量は64ギガバイト	GB
+rokujuuyonkirobitto	ろくじゅうよんきろびっと	六十四キロビット || 64キロビット	kb
+maibyourokujuuyonmegabitto	まいびょうろくじゅうよんめがびっと	毎秒六十四メガビット || 毎秒64メガビット	mb
+rokujuuyongigabittonokaisenn	ろくじゅうよんぎがびっとのかいせん	六十四ギガビットの回線 || 64ギガビットの回線	gb
+hyakunijuuhachibitto	ひゃくにじゅうはちびっと	百二十八ビット || 128ビット	bit
+hyakunijuuhachibittonoseisuu	ひゃくにじゅうはちびっとのせいすう	百二十八ビットの整数 || 128ビットの整数	bit
+hyakunijuuhachibittonode-ta	ひゃくにじゅうはちびっとのでーた	百二十八ビットのデータ || 128ビットのデータ	bit
+hyakunijuuhachibittozutsu	ひゃくにじゅうはちびっとずつ	百二十八ビットずつ || 128ビットずつ	bit
+hyakunijuuhachibaito	ひゃくにじゅうはちばいと	百二十八バイト || 128バイト	byte
+hyakunijuuhachibaitonomoji	ひゃくにじゅうはちばいとのもじ	百二十八バイトの文字 || 128バイトの文字	byte
+hedda-hahyakunijuuhachibaito	へっだーはひゃくにじゅうはちばいと	ヘッダーは百二十八バイト || ヘッダーは128バイト	byte
+hitomojihahyakunijuuhachibaitodesu	ひともじはひゃくにじゅうはちばいとです	一文字は百二十八バイトです || 一文字は128バイトです	byte
+hyakunijuuhachikirobaito	ひゃくにじゅうはちきろばいと	百二十八キロバイト || 128キロバイト	KB
+hyakunijuuhachimegabaitonofairu	ひゃくにじゅうはちめがばいとのふぁいる	百二十八メガバイトのファイル || 128メガバイトのファイル	MB
+youryouhahyakunijuuhachigigabaito	ようりょうはひゃくにじゅうはちぎがばいと	容量は百二十八ギガバイト || 容量は128ギガバイト	GB
+hyakunijuuhachikirobitto	ひゃくにじゅうはちきろびっと	百二十八キロビット || 128キロビット	kb
+maibyouhyakunijuuhachimegabitto	まいびょうひゃくにじゅうはちめがびっと	毎秒百二十八メガビット || 毎秒128メガビット	mb
+hyakunijuuhachigigabittonokaisenn	ひゃくにじゅうはちぎがびっとのかいせん	百二十八ギガビットの回線 || 128ギガビットの回線	gb
+nihyakugojuurokubitto	にひゃくごじゅうろくびっと	二百五十六ビット || 256ビット	bit
+nihyakugojuurokubittonoseisuu	にひゃくごじゅうろくびっとのせいすう	二百五十六ビットの整数 || 256ビットの整数	bit
+nihyakugojuurokubittonode-ta	にひゃくごじゅうろくびっとのでーた	二百五十六ビットのデータ || 256ビットのデータ	bit
+nihyakugojuurokubittozutsu	にひゃくごじゅうろくびっとずつ	二百五十六ビットずつ || 256ビットずつ	bit
+nihyakugojuurokubaito	にひゃくごじゅうろくばいと	二百五十六バイト || 256バイト	byte
+nihyakugojuurokubaitonomoji	にひゃくごじゅうろくばいとのもじ	二百五十六バイトの文字 || 256バイトの文字	byte
+hedda-hanihyakugojuurokubaito	へっだーはにひゃくごじゅうろくばいと	ヘッダーは二百五十六バイト || ヘッダーは256バイト	byte
+hitomojihanihyakugojuurokubaitodesu	ひともじはにひゃくごじゅうろくばいとです	一文字は二百五十六バイトです || 一文字は256バイトです	byte
+nihyakugojuurokukirobaito	にひゃくごじゅうろくきろばいと	二百五十六キロバイト || 256キロバイト	KB
+nihyakugojuurokumegabaitonofairu	にひゃくごじゅうろくめがばいとのふぁいる	二百五十六メガバイトのファイル || 256メガバイトのファイル	MB
+youryouhanihyakugojuurokugigabaito	ようりょうはにひゃくごじゅうろくぎがばいと	容量は二百五十六ギガバイト || 容量は256ギガバイト	GB
+nihyakugojuurokukirobitto	にひゃくごじゅうろくきろびっと	二百五十六キロビット || 256キロビット	kb
+maibyounihyakugojuurokumegabitto	まいびょうにひゃくごじゅうろくめがびっと	毎秒二百五十六メガビット || 毎秒256メガビット	mb
+nihyakugojuurokugigabittonokaisenn	にひゃくごじゅうろくぎがびっとのかいせん	二百五十六ギガビットの回線 || 256ギガビットの回線	gb
+gohyakujuunibitto	ごひゃくじゅうにびっと	五百十二ビット || 512ビット	bit
+gohyakujuunibittonoseisuu	ごひゃくじゅうにびっとのせいすう	五百十二ビットの整数 || 512ビットの整数	bit
+gohyakujuunibittonode-ta	ごひゃくじゅうにびっとのでーた	五百十二ビットのデータ || 512ビットのデータ	bit
+gohyakujuunibittozutsu	ごひゃくじゅうにびっとずつ	五百十二ビットずつ || 512ビットずつ	bit
+gohyakujuunibaito	ごひゃくじゅうにばいと	五百十二バイト || 512バイト	byte
+gohyakujuunibaitonomoji	ごひゃくじゅうにばいとのもじ	五百十二バイトの文字 || 512バイトの文字	byte
+hedda-hagohyakujuunibaito	へっだーはごひゃくじゅうにばいと	ヘッダーは五百十二バイト || ヘッダーは512バイト	byte
+hitomojihagohyakujuunibaitodesu	ひともじはごひゃくじゅうにばいとです	一文字は五百十二バイトです || 一文字は512バイトです	byte
+gohyakujuunikirobaito	ごひゃくじゅうにきろばいと	五百十二キロバイト || 512キロバイト	KB
+gohyakujuunimegabaitonofairu	ごひゃくじゅうにめがばいとのふぁいる	五百十二メガバイトのファイル || 512メガバイトのファイル	MB
+youryouhagohyakujuunigigabaito	ようりょうはごひゃくじゅうにぎがばいと	容量は五百十二ギガバイト || 容量は512ギガバイト	GB
+gohyakujuunikirobitto	ごひゃくじゅうにきろびっと	五百十二キロビット || 512キロビット	kb
+maibyougohyakujuunimegabitto	まいびょうごひゃくじゅうにめがびっと	毎秒五百十二メガビット || 毎秒512メガビット	mb
+gohyakujuunigigabittonokaisenn	ごひゃくじゅうにぎがびっとのかいせん	五百十二ギガビットの回線 || 512ギガビットの回線	gb
+sennnijuuyonbitto	せんにじゅうよんびっと	千二十四ビット || 1024ビット	bit
+sennnijuuyonbittonoseisuu	せんにじゅうよんびっとのせいすう	千二十四ビットの整数 || 1024ビットの整数	bit
+sennnijuuyonbittonode-ta	せんにじゅうよんびっとのでーた	千二十四ビットのデータ || 1024ビットのデータ	bit
+sennnijuuyonbittozutsu	せんにじゅうよんびっとずつ	千二十四ビットずつ || 1024ビットずつ	bit
+sennnijuuyonbaito	せんにじゅうよんばいと	千二十四バイト || 1024バイト	byte
+sennnijuuyonbaitonomoji	せんにじゅうよんばいとのもじ	千二十四バイトの文字 || 1024バイトの文字	byte
+hedda-hasennnijuuyonbaito	へっだーはせんにじゅうよんばいと	ヘッダーは千二十四バイト || ヘッダーは1024バイト	byte
+hitomojihasennnijuuyonbaitodesu	ひともじはせんにじゅうよんばいとです	一文字は千二十四バイトです || 一文字は1024バイトです	byte
+sennnijuuyonkirobaito	せんにじゅうよんきろばいと	千二十四キロバイト || 1024キロバイト	KB
+sennnijuuyonmegabaitonofairu	せんにじゅうよんめがばいとのふぁいる	千二十四メガバイトのファイル || 1024メガバイトのファイル	MB
+youryouhasennnijuuyongigabaito	ようりょうはせんにじゅうよんぎがばいと	容量は千二十四ギガバイト || 容量は1024ギガバイト	GB
+sennnijuuyonkirobitto	せんにじゅうよんきろびっと	千二十四キロビット || 1024キロビット	kb
+maibyousennnijuuyonmegabitto	まいびょうせんにじゅうよんめがびっと	毎秒千二十四メガビット || 毎秒1024メガビット	mb
+sennnijuuyongigabittonokaisenn	せんにじゅうよんぎがびっとのかいせん	千二十四ギガビットの回線 || 1024ギガビットの回線	gb
+baitowosagasu	ばいとをさがす	バイトを探す	job
+kyoumobaito	きょうもばいと	今日もバイト	job
+yorunibaitowosuru	よるにばいとをする	夜にバイトをする	job
+shuuninikaibaito	しゅうににかいばいと	週に二回バイト	job
+nichiyounibaitogaaru	にちようにばいとがある	日曜にバイトがある	job
+kyuujitsunibaitowoireta	きゅうじつにばいとをいれた	休日にバイトを入れた	job
+nichiyoubinibaitoniiku	にちようびにばいとにいく	日曜日にバイトに行く	job
+natsuyasuminibaitowoshita	なつやすみにばいとをした	夏休みにバイトをした	job
+sonogobaitowohajimeta	そのごばいとをはじめた	その後バイトを始めた	job
+houkagobaito	ほうかごばいと	放課後バイト	job
+houkagonibaito	ほうかごにばいと	放課後にバイト	job
+kyuunibaitogahaitta	きゅうにばいとがはいった	急にバイトが入った	job
+maishuubaitonihairu	まいしゅうばいとにはいる	毎週バイトに入る	job
+yuugatanibaitodesu	ゆうがたにばいとです	夕方にバイトです	job
+bittokoinn	びっとこいん	ビットコイン	other
+bittowotsukau	びっとをつかう	ビットを使う	other
+dendoukougunibittowotsukeru	でんどうこうぐにびっとをつける	電動工具にビットを付ける	other
+dorirunibittowotoritsukeru	どりるにびっとをとりつける	ドリルにビットを取り付ける	other
+saigonibittowohantensuru	さいごにびっとをはんてんする	最後にビットを反転する	other
+kokonibittowotsuikasuru	ここにびっとをついかする	ここにビットを追加する	other
+miginibittowozurasu	みぎにびっとをずらす	右にビットをずらす	other
+baitonomensetsuniiku	ばいとのめんせつにいく	バイトの面接に行く	other
+sumahonibaitonoyoteiwoireru	すまほにばいとのよていをいれる	スマホにバイトの予定を入れる	other
+ichikirome-toru	いちきろめーとる	一キロメートル	other
+gokiroguramu	ごきろぐらむ	五キログラム	other
+nibaitosanbai	にばいとさんばい	二倍と三倍	other
+yoteinonibaitokiita	よていのにばいときいた	予定の二倍と聞いた	other
+onryouganibaitonatta	おんりょうがにばいとなった	音量が二倍となった	other

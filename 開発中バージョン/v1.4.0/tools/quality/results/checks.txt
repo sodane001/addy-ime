@@ -1,0 +1,264 @@
+[versions140]
+117 input files checked against v1.3.9. Only version strings changed in 7 files.
+build.ps1
+installer\AddyIME.iss
+src\ime_core\EngineProtocol.h
+src\ime_core\Resource.rc
+src\ui_app\AddyIME.App.csproj
+src\ui_app\Models\AddyData.cs
+src\ui_app\SettingsWindow.xaml
+
+[previewTemp140]
+ok Addy dictionary and model files 
+ok Addy dictionary exact alternatives 
+ok Addy dictionary prefix 
+ok Addy English lookup 
+ok Addy network and extra 
+ok single preview 撮る
+ok explicit conversion 撮る
+ok single preview 取る
+ok explicit conversion 取る
+ok single preview 口座
+ok explicit conversion 口座
+ok single preview 講座
+ok explicit conversion 講座
+ok single preview 聴いた
+ok explicit conversion 聴いた
+ok Addy whole sentence preview 木の橋を渡って箸を買った
+ok Addy whole sentence Space 木の橋を渡って箸を買った
+ok Addy whole sentence preview 橋を渡って橋を渡る
+ok Addy whole sentence Space 橋を渡って橋を渡る
+ok Addy whole sentence preview 二人入れる
+ok Addy whole sentence Space 二人入れる
+ok Addy whole sentence preview 連絡ない
+ok Addy whole sentence Space 連絡ない
+ok Addy whole sentence preview 箸を買う
+ok Addy whole sentence Space 箸を買う
+ok Addy whole sentence preview 橋を渡る
+ok Addy whole sentence Space 橋を渡る
+ok pending n 新聞
+ok pending n reading しんぶん
+ok preview pin 新聞
+ok pin key 
+ok clicked reading しんぶん
+ok next context しんぶん
+ok new input field 
+ok three minute limit 
+ok context and pending n 公園
+ok preview leaves pending n editable 
+ok continue after preview こうえな
+ok sentence with pending n 明日は休みません
+ok sentence reading after Enter あしたはやすみません
+ok sentence boundary 
+ok discard previous sentence 写真を
+ok two consecutive commits at same caret 写真<区切り>を
+ok same final particle at different caret 
+ok only particle remains at field start 
+ok cursor at field start 
+ok host with inaccessible start 写真<区切り>を
+ok host limits text range 写真<区切り>を
+ok host declines text access 写真<区切り>を
+ok bounded check over two long pieces 
+ok changed tail of previous long piece 
+ok released clones and start ranges 
+ok same sentence 担当の
+ok Enter 
+ok other field 
+ok timeout 
+ok arrow 
+ok same sentence 担当の
+ok Enter 
+ok other field 
+ok timeout 
+ok arrow 
+ok retain generated spelling after pin 一台休車に
+ok isolated local engine 
+ok released contexts 
+0 of 65 text service checks failed
+
+[server140]
+ok   ping: 1.4.0
+client startup until ping 0 ms
+ok   engine version: 1.4.0
+ok   live single-clause preview: 3じ -> 3時
+ok   live single-clause preview: 10にち -> 10日
+ok   live single-clause preview: ぎんこうの -> 銀行の
+ok   live continuation: 写真を | とる -> 撮る
+ok   live continuation: 休みを | とる -> 取る
+ok   live continuation: 写真を | とる -> 撮る
+ok   live continuation: 銀行の | こうざ -> 口座
+ok   live continuation: 英語の | こうざ -> 講座
+ok   live continuation: 音楽を | きく -> 聴く
+ok   live continuation: ピアノの演奏を | きいた -> 聴いた
+ok   keep raw-key previews after a break: 
+client startup through first previews 103563 ms
+ok   short question: いつ来た？
+ok   invitation: 家においで
+ok   put down: 家に置いて
+ok   voiced ending: 駅へ急いで！
+ok   short expression with omitted particle: 鍵ない
+ok   location context: 息子が日光に行った
+ok   short noun and verb: 歯見せて
+ok   avoid an overcorrection: 言いたくない
+ok   omitted particle: 仕事入った
+ok   reply: うんそうだね
+ok   retain a standalone term: 遠隔
+ok   short reply: もう出る
+ok   short predicate: 普通になる
+ok   contextual predicate: 電話が不通だ
+ok   same reading with two meanings: 古い橋を渡って箸を買った
+ok   same reading with the same meaning: 橋を渡って橋を渡る
+ok   two identical readings: 雨が降って飴が溶けた
+ok   refresh the second occurrence: 飴が
+ok   first context: 雨が
+ok   reverse order: 飴が溶けて雨が降った
+ok   same request, other context: 飴が
+ok   cached batch, cached clause: 雨が
+ok   cached batch, new clause request: 雨が
+ok   another pipe: 飴が
+ok   original pipe retains its context: 雨が
+ok   second pipe connected: 0
+ok   different contexts, learning off: 銀行の口座を開いて英語の講座を受ける
+ok   given name: 学くんと遊ぶ
+ok   learn a complete name: 
+ok   learned joined name: 学君
+ok   joined name with learning off: 学くん
+ok   spoken initialism: PTAの会議
+ok   sentence: 今日は朝から本当に暑い
+ok   sentence with digits: 3時に駅の前で会う
+ok   sentence after a finished one: 熱いお茶が飲みたい
+ok   english word: Windows11に直す
+ok   english word, learning off: 3時にZoomで会議
+ok   clause cut again: 服を洗う
+ok   half-typed word (v1.2.9 stopped here): answered
+ok   ... the server is still there: 1.4.0
+ok   a capital by mistake: 
+ok   candidates: 伊藤さんは, 27 candidates
+ok   accepted as shown: nothing learned: 
+ok   a choice is learned: 
+ok   learned name: 伊東さんと話す
+ok   learning switched off: 伊藤さんと話す
+ok   taken back: 伊藤さんと話す
+ok   joined short expression: お箸取る
+ok   choose a whole short expression: 
+ok   skip the joined choice with learning disabled: お箸取る
+ok   restore the joined choice: お箸とる
+ok   undo a joined choice: お箸取る
+ok   older DLL: commit: 
+ok   older DLL taught nothing: 伊藤さんと話す
+ok   older DLL: english word: LINEで返事
+ok   older DLL: clause: 服を
+ok   never fell back to the engine in the DLL: 0
+ok   user key is absent: 
+ok   user key added externally: 
+ok   personal entry before Addy dictionary: 試験橋
+ok   delete private user dictionary: 
+ok   drop cached user key: 
+ok   cache a pinned choice: 伊東さんは
+ok   delete private preferences: 
+ok   forget cached pin: 伊藤さんは
+ok   record a contextual choice: 
+ok   cache the learned choice: 伊東さんは
+ok   cache the learned pair: 伊東さんは
+ok   delete private unigram: 
+ok   forget cached choice: 伊藤さんは
+ok   retain the independent pair: 伊東さんは
+ok   delete private pair: 
+ok   forget cached pair: 伊藤さんは
+ok   learn before a reading reset: 
+ok   another context: 
+ok   unrelated reading: 
+ok   hide removes only the requested spelling: 
+ok   reset removes the reading from all pairs: 
+ok   reset is immediate: 伊藤さんは
+ok   learn before lowering a choice: 
+ok   lowering a choice removes its pair: 
+ok   undo removes the pair: 
+ok   delete then write before polling: 
+ok   preference write after a clear: 伊藤さんは
+ok   set up restart test: 
+ok   profile changes used IPC only: 
+ok   unmap local copy after reconnection: 
+0 of 100 checks failed
+
+the engine is still running
+ok   in-process conversion: 雨が降って飴が溶けた
+ok   in-process short expression: 箸取った
+ok   in-process v136 short expression: 鍵ない
+ok   live single-clause preview: 3じ -> 3時
+ok   live single-clause preview: 10にち -> 10日
+ok   live single-clause preview: ぎんこうの -> 銀行の
+ok   live continuation: 写真を | とる -> 撮る
+ok   live continuation: 休みを | とる -> 取る
+ok   live continuation: 写真を | とる -> 撮る
+ok   live continuation: 銀行の | こうざ -> 口座
+ok   live continuation: 英語の | こうざ -> 講座
+ok   live continuation: 音楽を | きく -> 聴く
+ok   live continuation: ピアノの演奏を | きいた -> 聴いた
+ok   keep raw-key previews after a break: 
+ok   reading reset survives restart: 伊藤さんは
+0 of 15 local checks failed
+
+[units140]
+stat_unit: 294 passed, 0 failed
+stat_unit: exit code 0, checks failed: 0   (details: .\tools\regress\stat_unit_report.txt)
+typing_unit: 301 passed, 0 failed
+typing_unit: exit code 0, checks failed: 0   (details: .\tools\regress\typing_unit_report.txt)
+short_inflection_unit: 40 passed, 0 failed
+short_pair_unit: 45 passed, 0 failed
+
+[com140]
+PASS 64-bit DLL, loads=16 instances=512 interface identities=2560, unload checks passed
+PASS 32-bit DLL, loads=16 instances=512 interface identities=2560, unload checks passed
+
+[verify140]
+Addy IME v1.4.0  .\build
+OK    AddyIME.iss  23 required entries in installer source
+OK    Notices  2 matching documents
+OK    AddyIME.Engine.exe  64-bit EXE file=1.4.0.0 product=1.4.0.0
+OK    AddyIME.dll  64-bit DLL exports=4/4 file=1.4.0.0 product=1.4.0.0
+OK    AddyIME32.dll  32-bit DLL exports=4/4 file=1.4.0.0 product=1.4.0.0
+OK    AddyIME.App.exe  64-bit EXE file=1.4.0.0 product=1.4.0.0
+OK    addy_dict.bin  173228142 bytes SHA256=E2DAFB4C9E6CCAE0F16217754EB8FF86F596E6A8D04DA0EFB8EB77744EF40ADC
+OK    addy_en.bin  61987069 bytes SHA256=DDAE761D590F669EE9DE8E9682E902DB4BC20C4FF061BE5C8C780734A7FE9A2B
+OK    addy_net.bin  47990314 bytes SHA256=7D45996C9E772A011F218F682FFD7B785E1C4FA53CA446D4AD570136C4B42ABF
+OK    addy_extra.bin  110056754 bytes SHA256=4BE3D4E55BC1610AF0C7D4D484838A1DF80A41D71E2868F7FC394E323C2B5984
+OK    addy_lm.bin  1332512 bytes SHA256=6D0AFEA8224B13FDEF8F30B1A02B421CD5CFA65229A65EE4FB900CCFBD760F6D
+OK    addy_stat.bin  56350028 bytes SHA256=139621A7AF480091CE410CABD368AE6C56C2BD3BEB2535912900F73C528DBBE4
+OK    addy_use.bin  149611856 bytes SHA256=029D8AE562202A75A072E0BE798EC4BBAC16A87B0CAFA24C1B927728AC86C343
+OK    addy_ctx.bin  10966576 bytes SHA256=D0600A052428BE89D458DC5FF3C1DA072B0C2F30C1C60F6A1825FCDB6BC63DFB ADCT v3 forms=29084 pairs=87104 payload=10966536 CRC32=62257D0E
+OK    addy_short.bin  11823904 bytes SHA256=A58FD169C5FF21D30887B676536EBE4F15FDFA8FF38D2CA87048F9D0445EBE03 ADSP v1 entries=299615 payload=11823880 CRC32=E356CAE7
+OK    addy_cues.bin  9567762 bytes SHA256=F9FB09A37F8782082C4FAB65414541D360A32D26F7AA53A4C3DCDB96BAA1BAC6 ADSC v1 spellings=20236 keys=1513679 payload=9567738 CRC32=11B8737E
+OK    addy_span.bin  26430736 bytes SHA256=893517427F28896D6D7D1C19060E9A1387EB3F4AF2CD7687493E4B4814505FE8 ADNG v1 forms=133692 pairs=0 payload=26430696 CRC32=B91F3ADA
+OK    addy_examples.bin  11064408 bytes SHA256=966ABBD6515394594549057EFCC040AE75BA574AEEA56D81C0B28AD4504F0F30 ADEX v1 words=21436 examples=276818 CRC32=EAFE636C
+OK    addy_semantic.bin  42110306 bytes SHA256=A356A17511A559094DC32547FECBE0BECBCB96C11CB9E34025B634D77FEB4B3C ADSV v2 words=286631 dimensions=256 CRC32=06CD5D0F
+OK    addy_glyph.bin  7223444 bytes SHA256=2069D50E18D5FF11AC10F92E2C6A41F755CC91EAE9CEE6119AAE09FC61CDED32 ADGL v1 forms=3913 pairs=0 payload=7223404 CRC32=8F06676E
+OK    AddyIME_Setup_v1.4.0.exe  32-bit EXE file=1.4.0.0 product=1.4.0.0 268558061 bytes SHA256=EEFE25A0D5B041951C07DA73338D376D0C231134EAC1FE1E18DDDD4F17BB01EC
+OK    SHA-256 manifest  22 files verified
+Checks failed: 0
+
+[payload140]
+PASS build/bin/AddyIME.dll 21441536
+PASS build/bin/AddyIME32.dll 16737280
+PASS build/bin/AddyIME.Engine.exe 21292544
+PASS build/bin/AddyIME.App.exe 682681
+PASS dict/addy_dict.bin 173228142
+PASS dict/addy_en.bin 61987069
+PASS dict/addy_net.bin 47990314
+PASS dict/addy_extra.bin 110056754
+PASS dict/addy_lm.bin 1332512
+PASS dict/addy_stat.bin 56350028
+PASS dict/addy_use.bin 149611856
+PASS dict/addy_ctx.bin 10966576
+PASS dict/addy_short.bin 11823904
+PASS dict/addy_cues.bin 9567762
+PASS dict/addy_span.bin 26430736
+PASS dict/addy_examples.bin 11064408
+PASS dict/addy_semantic.bin 42110306
+PASS dict/addy_glyph.bin 7223444
+PASS assets/addy_icon.ico 64944
+PASS assets/addy_logo.png 117854
+PASS assets/addy_logo_dark.png 91197
+PASS TERMS.txt 5439
+PASS THIRD_PARTY.txt 12807
+PASS 23 files, 780190093 bytes in solid stream
